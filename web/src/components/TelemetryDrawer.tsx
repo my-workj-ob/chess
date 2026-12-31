@@ -12,9 +12,11 @@ interface TelemetryDrawerProps {
   depth: number;
   multiPv: number;
   showArrows: boolean;
+  soundOn: boolean;
   onChangeDepth: (d: number) => void;
   onChangeMultiPv: (m: number) => void;
   onToggleArrows: () => void;
+  onToggleSound: () => void;
   onClose: () => void;
 }
 
@@ -30,9 +32,11 @@ export function TelemetryDrawer({
   depth,
   multiPv,
   showArrows,
+  soundOn,
   onChangeDepth,
   onChangeMultiPv,
   onToggleArrows,
+  onToggleSound,
   onClose,
 }: TelemetryDrawerProps) {
   const t = DICTIONARY[lang];
@@ -143,6 +147,20 @@ export function TelemetryDrawer({
               type="checkbox"
               checked={showArrows}
               onChange={onToggleArrows}
+              className="w-5 h-5 accent-[#10B981]"
+            />
+          </label>
+
+          <label
+            htmlFor="sound-checkbox"
+            className="flex items-center justify-between min-h-[44px] px-3 rounded-lg border border-[#222B39] bg-[#151B25] text-xs text-[#E2E8F0] cursor-pointer"
+          >
+            <span>{lang === "uz" ? "Yurish tovushlari" : "Move sound effects"}</span>
+            <input
+              id="sound-checkbox"
+              type="checkbox"
+              checked={soundOn}
+              onChange={onToggleSound}
               className="w-5 h-5 accent-[#10B981]"
             />
           </label>

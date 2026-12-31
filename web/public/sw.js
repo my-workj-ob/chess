@@ -1,4 +1,4 @@
-const CACHE_NAME = "chessuz-shell-v3";
+const CACHE_NAME = "chessuz-shell-v4";
 const PRECACHE_URLS = ["/", "/manifest.json", "/icons/icon.svg"];
 const MAX_CACHE_ENTRIES = 60;
 

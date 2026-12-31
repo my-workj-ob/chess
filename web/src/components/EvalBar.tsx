@@ -42,13 +42,13 @@ export function EvalBar({
         title={fullLabel}
       >
         <div
-          className={`h-full transition-all duration-300 ease-out ${
+          className={`h-full transition-[width] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             leftIsWhite ? "bg-[#E7ECF3]" : "bg-[#1A202B]"
           }`}
           style={{ width: `${leftWidth}%` }}
         />
         <div
-          className={`h-full flex-1 transition-all duration-300 ease-out ${
+          className={`h-full flex-1 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
             leftIsWhite ? "bg-[#1A202B]" : "bg-[#E7ECF3]"
           }`}
         />
@@ -80,13 +80,13 @@ export function EvalBar({
       title={fullLabel}
     >
       <div
-        className={`w-full transition-all duration-300 ease-out ${
+        className={`w-full transition-[height] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           topIsWhite ? "bg-[#E7ECF3]" : "bg-[#1A202B]"
         }`}
         style={{ height: `${topHeight}%` }}
       />
       <div
-        className={`w-full flex-1 transition-all duration-300 ease-out ${
+        className={`w-full flex-1 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           topIsWhite ? "bg-[#1A202B]" : "bg-[#E7ECF3]"
         }`}
       />

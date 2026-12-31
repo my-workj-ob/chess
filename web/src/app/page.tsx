@@ -22,6 +22,8 @@ import {
   Swords,
   Trash2,
   User as UserIcon,
+  Volume2,
+  VolumeX,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -48,6 +50,7 @@ import {
   useGameSync,
 } from "@/hooks/useGameSync";
 import { fetchHealth, requestFullReview } from "@/lib/api";
+import { isSoundEnabled, setSoundEnabled } from "@/lib/chessSounds";
 import { DICTIONARY } from "@/lib/i18n";
 import {
   requestPersistedReview,
@@ -77,6 +80,7 @@ export default function AnalysisWorkbenchPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"fen" | "pgn" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
   const [reviewStage, setReviewStage] = useState<"summary" | "moves">("moves");
   const [overviewMeta, setOverviewMeta] = useState<{
     headline?: string;
@@ -118,6 +122,7 @@ export default function AnalysisWorkbenchPage() {
   });
 
   useEffect(() => {
+    setSoundOn(isSoundEnabled());
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
@@ -806,6 +811,32 @@ export default function AnalysisWorkbenchPage() {
 
             <button
               type="button"
+              onClick={() => {
+                const next = !soundOn;
+                setSoundOn(next);
+                setSoundEnabled(next);
+              }}
+              className="hidden sm:flex h-8 w-8 items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#CBD5E1] cursor-pointer"
+              title={
+                soundOn
+                  ? lang === "uz"
+                    ? "Ovozni o'chirish"
+                    : "Mute sound"
+                  : lang === "uz"
+                    ? "Ovozni yoqish"
+                    : "Enable sound"
+              }
+              aria-label={soundOn ? "Mute sound" : "Enable sound"}
+            >
+              {soundOn ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#10B981]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[#64748B]" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
               className="h-8 min-w-[30px] px-1.5 sm:px-2 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] font-mono text-[11px] sm:text-xs font-semibold text-[#F1F5F9] cursor-pointer"
               aria-label={t.toggleLang}
@@ -1364,9 +1395,15 @@ export default function AnalysisWorkbenchPage() {
         depth={depth}
         multiPv={multiPv}
         showArrows={showArrows}
+        soundOn={soundOn}
         onChangeDepth={setDepth}
         onChangeMultiPv={setMultiPv}
         onToggleArrows={() => setShowArrows((v) => !v)}
+        onToggleSound={() => {
+          const next = !soundOn;
+          setSoundOn(next);
+          setSoundEnabled(next);
+        }}
         onClose={() => setTelemetryOpen(false)}
       />
     </div>
