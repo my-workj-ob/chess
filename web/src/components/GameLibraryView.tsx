@@ -24,6 +24,7 @@ import {
 } from "@/lib/libraryApi";
 import { exportTreeToPGN, normalizeTreeData } from "@/lib/moveTree";
 import type { Language } from "@/lib/types";
+import { ExternalGamesBrowser } from "./ExternalGamesBrowser";
 import { MiniBoardSVG } from "./MiniBoardSVG";
 
 interface GameLibraryViewProps {
@@ -32,8 +33,14 @@ interface GameLibraryViewProps {
   activeGameId?: string | null;
   onOpenGame: (record: SavedGameRecord) => void;
   onOpenImport: () => void;
+  onAnalyzeExternalGame: (
+    pgn: string,
+    meta: { headline?: string; result?: string; reason?: string; source?: string }
+  ) => void;
+  onOpenExternalBoard: (pgn: string, source: "chesscom" | "lichess") => void;
 }
 
+type LibrarySourceTab = "saved" | "chesscom" | "lichess";
 type FilterKey = "all" | "favorites" | "analyzed" | "unfinished" | "imported" | "trash";
 type SortKey = "opened" | "updated" | "created" | "accuracy";
 
@@ -43,7 +50,10 @@ export function GameLibraryView({
   activeGameId,
   onOpenGame,
   onOpenImport,
+  onAnalyzeExternalGame,
+  onOpenExternalBoard,
 }: GameLibraryViewProps) {
+  const [sourceTab, setSourceTab] = useState<LibrarySourceTab>("saved");
   const [items, setItems] = useState<GameSummaryItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
@@ -208,12 +218,45 @@ export function GameLibraryView({
           <button
             type="button"
             onClick={onOpenImport}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] text-xs font-medium cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{lang === "uz" ? "O'yin yuklash" : "Import Game"}</span>
+            <Upload className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>{lang === "uz" ? "PGN / FEN yuklash" : "Import PGN / FEN"}</span>
           </button>
         </div>
+
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg border border-[#232B38] bg-[#0F131A]">
+          {(
+            [
+              ["saved", lang === "uz" ? `Saqlangan (${totalCount})` : `Saved (${totalCount})`],
+              ["chesscom", "Chess.com"],
+              ["lichess", "Lichess"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setSourceTab(key)}
+              className={`h-9 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                sourceTab === key
+                  ? "bg-[#10B981] text-[#052E16]"
+                  : "text-[#CBD5E1] hover:bg-[#18202D] hover:text-[#F8FAFC]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {sourceTab === "chesscom" || sourceTab === "lichess" ? (
+          <ExternalGamesBrowser
+            source={sourceTab}
+            lang={lang}
+            onAnalyzeGame={onAnalyzeExternalGame}
+            onOpenBoard={onOpenExternalBoard}
+          />
+        ) : (
+        <>
 
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1 min-w-0">
@@ -495,6 +538,8 @@ export function GameLibraryView({
                   : "Load more"}
             </button>
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

@@ -390,23 +390,25 @@ func (s *Server) handleReview(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleImportLichess(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.URL.Query().Get("username"))
 	maxGames, _ := strconv.Atoi(r.URL.Query().Get("max"))
-	games, err := s.importer.FetchLichess(r.Context(), username, maxGames)
+	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	page, err := s.importer.FetchLichessPage(r.Context(), username, maxGames, cursor)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeImportError(err)})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"games": games})
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleImportChessCom(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(r.URL.Query().Get("username"))
 	maxGames, _ := strconv.Atoi(r.URL.Query().Get("max"))
-	games, err := s.importer.FetchChessCom(r.Context(), username, maxGames)
+	cursor := strings.TrimSpace(r.URL.Query().Get("cursor"))
+	page, err := s.importer.FetchChessComPage(r.Context(), username, maxGames, cursor)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": sanitizeImportError(err)})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"games": games})
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) acquireWSSlot(ip string) bool {

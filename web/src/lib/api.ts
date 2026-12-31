@@ -5,6 +5,7 @@ import type {
   GameRoomSnapshot,
   HealthResponse,
   ImportedGame,
+  ImportedGamesPage,
   JoinGameResponse,
   MetricsSnapshot,
   ReviewResponse,
@@ -96,21 +97,41 @@ export async function requestFullReview(payload: {
   return res.json();
 }
 
-export async function fetchExternalGames(
+export async function fetchExternalGamesPage(
   source: "lichess" | "chesscom",
   username: string,
-  max = 8
-): Promise<ImportedGame[]> {
-  const res = await fetch(
-    `${getApiBase()}/api/v1/import/${source}?username=${encodeURIComponent(username.trim())}&max=${max}`,
-    { cache: "no-store" }
-  );
+  max = 50,
+  cursor = ""
+): Promise<ImportedGamesPage> {
+  const params = new URLSearchParams({
+    username: username.trim(),
+    max: String(max),
+  });
+  if (cursor.trim()) {
+    params.set("cursor", cursor.trim());
+  }
+  const res = await fetch(`${getApiBase()}/api/v1/import/${source}?${params.toString()}`, {
+    cache: "no-store",
+  });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `Import failed: ${res.status}`);
   }
   const data = await res.json();
-  return data.games || [];
+  return {
+    games: Array.isArray(data.games) ? data.games : [],
+    hasMore: Boolean(data.hasMore),
+    nextCursor: typeof data.nextCursor === "string" ? data.nextCursor : "",
+  };
+}
+
+export async function fetchExternalGames(
+  source: "lichess" | "chesscom",
+  username: string,
+  max = 50
+): Promise<ImportedGame[]> {
+  const page = await fetchExternalGamesPage(source, username, max);
+  return page.games;
 }
 
 export function getGameWebSocketURL(code: string, token?: string, name?: string): string {

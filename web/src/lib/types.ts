@@ -202,8 +202,16 @@ export interface ImportedGame {
   blackRating?: number;
   result: string;
   timeControl?: string;
+  opening?: string;
   date?: string;
+  createdAtMs?: number;
   pgn: string;
+}
+
+export interface ImportedGamesPage {
+  games: ImportedGame[];
+  hasMore: boolean;
+  nextCursor?: string;
 }
 
 export interface HealthResponse {

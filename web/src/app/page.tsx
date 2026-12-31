@@ -437,7 +437,11 @@ export default function AnalysisWorkbenchPage() {
   );
 
   const handleAnalyzeFinishedGame = useCallback(
-    async (pgn: string, meta?: { headline?: string; result?: string; reason?: string }) => {
+    async (
+      pgn: string,
+      meta?: { headline?: string; result?: string; reason?: string; source?: string }
+    ) => {
+      const effectiveSource = meta?.source || "live";
       setEngineEnabled(true);
       setMode("analyze");
       setReviewStage("summary");
@@ -446,9 +450,9 @@ export default function AnalysisWorkbenchPage() {
       setReviewError(null);
       setSavedGameId(null);
       setSavedVersion(undefined);
-      setGameSource("live");
+      setGameSource(effectiveSource);
       setGameTitleInput("");
-      const newKey = `live_${Date.now()}`;
+      const newKey = `${effectiveSource}_${Date.now()}`;
       const newIdem = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       setLocalDraftKey(newKey);
       setIdemKey(newIdem);
@@ -468,7 +472,7 @@ export default function AnalysisWorkbenchPage() {
             id: undefined,
             expectedVersion: undefined,
             idempotencyKey: newIdem,
-            source: "live",
+            source: effectiveSource,
             status: "completed",
             allowDuplicate: true,
           });
@@ -865,6 +869,21 @@ export default function AnalysisWorkbenchPage() {
           activeGameId={savedGameId}
           onOpenGame={handleOpenSavedGame}
           onOpenImport={() => setImportOpen(true)}
+          onAnalyzeExternalGame={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
+          onOpenExternalBoard={(pgn, src) => {
+            setReview(null);
+            setReviewStage("moves");
+            setOverviewMeta(null);
+            autoReviewedLocalKeyRef.current = "";
+            setSavedGameId(null);
+            setSavedVersion(undefined);
+            setGameSource(src);
+            setGameTitleInput("");
+            setLocalDraftKey(`ext_${Date.now()}`);
+            setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+            setMode("analyze");
+            game.loadPgn(pgn, true);
+          }}
         />
       ) : mode === "play" ? (
         <PlayArena
@@ -1335,14 +1354,15 @@ export default function AnalysisWorkbenchPage() {
         open={importOpen}
         lang={lang}
         onClose={() => setImportOpen(false)}
-        onLoadPgn={(pgn) => {
+        onAnalyzePgn={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
+        onLoadPgn={(pgn, src) => {
           setReview(null);
           setReviewStage("moves");
           setOverviewMeta(null);
           autoReviewedLocalKeyRef.current = "";
           setSavedGameId(null);
           setSavedVersion(undefined);
-          setGameSource("pgn_import");
+          setGameSource(src || "pgn_import");
           setGameTitleInput("");
           setLocalDraftKey(`import_${Date.now()}`);
           setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
