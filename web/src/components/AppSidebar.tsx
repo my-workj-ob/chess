@@ -6,7 +6,7 @@ import {
   BookMarked,
   Brain,
   Compass,
-  CreditCard,
+  Crown,
   Download,
   PanelLeftClose,
   PanelLeftOpen,
@@ -96,7 +96,7 @@ export function AppSidebar({
     {
       key: "pricing",
       label: lang === "uz" ? "Tariflar" : "Pricing",
-      icon: CreditCard,
+      icon: Crown,
       onClick: onOpenPricing,
     },
     {
@@ -154,6 +154,7 @@ export function AppSidebar({
               (item.key === "import" && mode === "import") ||
               (item.key === "pricing" && mode === "pricing") ||
               (item.key === "settings" && mode === "settings");
+            const isPricing = item.key === "pricing";
             return (
               <button
                 key={item.key}
@@ -169,12 +170,16 @@ export function AppSidebar({
                 className={`w-full h-9 rounded-lg flex items-center gap-3 px-2.5 text-xs transition-colors cursor-pointer ${
                   isExpanded ? "justify-start" : "justify-center"
                 } ${
-                  active
-                    ? "bg-[#10B981]/14 text-[#34D399] border border-[#10B981]/25 font-medium"
-                    : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#171D28] border border-transparent"
+                  active && isPricing
+                    ? "bg-[#F59E0B]/14 text-[#FBBF24] border border-[#F59E0B]/30 font-medium"
+                    : active
+                      ? "bg-[#10B981]/14 text-[#34D399] border border-[#10B981]/25 font-medium"
+                      : isPricing
+                        ? "text-[#FBBF24] hover:bg-[#F59E0B]/10 border border-[#F59E0B]/20 font-medium"
+                        : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#171D28] border border-transparent"
                 }`}
               >
-                <Icon className="w-[17px] h-[17px] shrink-0" />
+                <Icon className={`w-[17px] h-[17px] shrink-0 ${isPricing ? "text-[#F59E0B]" : ""}`} />
                 {isExpanded && <span className="truncate">{item.label}</span>}
               </button>
             );
