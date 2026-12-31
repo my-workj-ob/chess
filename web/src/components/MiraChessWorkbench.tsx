@@ -29,7 +29,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { AccountModal } from "@/components/AccountModal";
-import { AppSidebar } from "@/components/AppSidebar";
+import { AppSidebar, type WorkbenchMode } from "@/components/AppSidebar";
 import { BoardViewport, type BoardArrow, type BoardMoveBadge } from "@/components/BoardViewport";
 import { EngineLinesPanel } from "@/components/EngineLinesPanel";
 import { EvalBar } from "@/components/EvalBar";
@@ -37,14 +37,14 @@ import { EvalGraph } from "@/components/EvalGraph";
 import { GameLibraryView } from "@/components/GameLibraryView";
 import { GameOverviewScreen } from "@/components/GameOverviewScreen";
 import { GameReviewSummary } from "@/components/GameReviewSummary";
-import { ImportModal } from "@/components/ImportModal";
+import { ImportView } from "@/components/ImportView";
 import { LeaveGameModal } from "@/components/LeaveGameModal";
 import { MoveExplanationCard } from "@/components/MoveExplanationCard";
 import { MoveHistoryPanel } from "@/components/MoveHistoryPanel";
 import { OnboardingView } from "@/components/OnboardingView";
 import { PlayArena } from "@/components/PlayArena";
+import { SettingsView } from "@/components/SettingsView";
 import { getTelegramStartParam, triggerHaptic } from "@/components/TelegramBridge";
-import { TelemetryDrawer } from "@/components/TelemetryDrawer";
 import { TurnstileVerifier } from "@/components/TurnstileVerifier";
 import { VariationCommentBar } from "@/components/VariationCommentBar";
 import { useAnalysisStream } from "@/hooks/useAnalysisStream";
@@ -74,9 +74,9 @@ import type { HealthResponse, Language, LiveReviewProgress, ReviewResponse } fro
 export function MiraChessWorkbench({
   initialMode = "play",
 }: {
-  initialMode?: "play" | "analyze" | "library";
+  initialMode?: WorkbenchMode;
 }) {
-  const [mode, setMode] = useState<"analyze" | "play" | "library">(initialMode);
+  const [mode, setMode] = useState<WorkbenchMode>(initialMode);
   const [initialGameCode, setInitialGameCode] = useState<string>("");
   const [initialGameToken, setInitialGameToken] = useState<string>("");
   const [lang, setLang] = useState<Language>("uz");
@@ -85,8 +85,6 @@ export function MiraChessWorkbench({
   const [depth, setDepth] = useState(15);
   const [multiPv, setMultiPv] = useState(2);
   const [showArrows, setShowArrows] = useState(true);
-  const [importOpen, setImportOpen] = useState(false);
-  const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [rightTab, setRightTab] = useState<"moves" | "review">("moves");
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -144,7 +142,7 @@ export function MiraChessWorkbench({
   });
 
   const navigateMode = useCallback(
-    (nextMode: "play" | "analyze" | "library", opts?: { keepGameParam?: boolean; replace?: boolean }) => {
+    (nextMode: WorkbenchMode, opts?: { keepGameParam?: boolean; replace?: boolean }) => {
       if (nextMode === "play" && !opts?.keepGameParam) {
         setInitialGameCode("");
         setInitialGameToken("");
@@ -154,7 +152,15 @@ export function MiraChessWorkbench({
         return;
       }
       const targetPath =
-        nextMode === "play" ? "/play" : nextMode === "analyze" ? "/analyze" : "/games";
+        nextMode === "play"
+          ? "/play"
+          : nextMode === "analyze"
+            ? "/analyze"
+            : nextMode === "library"
+              ? "/games"
+              : nextMode === "import"
+                ? "/import"
+                : "/settings";
       const currentFull = window.location.pathname + window.location.search;
       if (currentFull !== targetPath) {
         try {
@@ -176,6 +182,10 @@ export function MiraChessWorkbench({
         setMode("analyze");
       } else if (path.startsWith("/games")) {
         setMode("library");
+      } else if (path.startsWith("/import")) {
+        setMode("import");
+      } else if (path.startsWith("/settings")) {
+        setMode("settings");
       } else {
         setMode("play");
       }
@@ -316,7 +326,7 @@ export function MiraChessWorkbench({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (mode !== "analyze" || importOpen || telemetryOpen || accountOpen) {
+      if (mode !== "analyze" || accountOpen) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -346,7 +356,7 @@ export function MiraChessWorkbench({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [game, importOpen, telemetryOpen, accountOpen, mode]);
+  }, [game, accountOpen, mode]);
 
   useEffect(() => {
     if (review && asideRef.current) {
@@ -1008,7 +1018,7 @@ export function MiraChessWorkbench({
 
                 <button
                   type="button"
-                  onClick={() => setImportOpen(true)}
+                  onClick={() => navigateMode("import")}
                   className="inline-flex items-center justify-center gap-1.5 h-8 px-2 sm:px-2.5 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs font-medium text-[#F1F5F9] cursor-pointer"
                   title={t.importBtn}
                   aria-label={t.importBtn}
@@ -1075,7 +1085,7 @@ export function MiraChessWorkbench({
             {mode === "analyze" && (
               <button
                 type="button"
-                onClick={() => setTelemetryOpen(true)}
+                onClick={() => navigateMode("settings")}
                 className="h-8 w-8 flex items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] cursor-pointer"
                 aria-label={t.settingsTitle}
               >
@@ -1105,22 +1115,82 @@ export function MiraChessWorkbench({
             });
           }}
           onCloseMobile={() => setMobileSidebarOpen(false)}
-          onOpenImport={() => setImportOpen(true)}
+          onOpenImport={() => navigateMode("import")}
           onOpenAccount={() => setAccountOpen(true)}
-          onOpenSettings={() => setTelemetryOpen(true)}
+          onOpenSettings={() => navigateMode("settings")}
           onOpenOnboarding={() => {
             setShowOnboarding(true);
             trackAnalyticsEvent("onboarding_viewed");
           }}
         />
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-      {mode === "library" ? (
+      {mode === "import" ? (
+        <ImportView
+          lang={lang}
+          onAnalyzePgn={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
+          onLoadPgn={(pgn, src) => {
+            setReview(null);
+            setReviewStage("moves");
+            setOverviewMeta(null);
+            autoReviewedLocalKeyRef.current = "";
+            setSavedGameId(null);
+            setSavedVersion(undefined);
+            setGameSource(src || "pgn_import");
+            setGameTitleInput("");
+            setLocalDraftKey(`import_${Date.now()}`);
+            setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+            const res = game.loadPgn(pgn);
+            if (res.ok) {
+              navigateMode("analyze");
+            }
+            return res;
+          }}
+          onLoadFen={(fen) => {
+            setReview(null);
+            setReviewStage("moves");
+            setOverviewMeta(null);
+            autoReviewedLocalKeyRef.current = "";
+            setSavedGameId(null);
+            setSavedVersion(undefined);
+            setGameSource("manual");
+            setGameTitleInput("");
+            setLocalDraftKey(`fen_${Date.now()}`);
+            setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+            const res = game.loadFen(fen);
+            if (res.ok) {
+              navigateMode("analyze");
+            }
+            return res;
+          }}
+        />
+      ) : mode === "settings" ? (
+        <SettingsView
+          lang={lang}
+          depth={depth}
+          multiPv={multiPv}
+          showArrows={showArrows}
+          soundOn={soundOn}
+          onChangeDepth={setDepth}
+          onChangeMultiPv={setMultiPv}
+          onToggleArrows={() => setShowArrows((v) => !v)}
+          onToggleSound={() => {
+            const next = !soundOn;
+            setSoundOn(next);
+            setSoundEnabled(next);
+          }}
+          onToggleLang={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
+          onOpenOnboarding={() => {
+            setShowOnboarding(true);
+            trackAnalyticsEvent("onboarding_viewed");
+          }}
+        />
+      ) : mode === "library" ? (
         <GameLibraryView
           lang={lang}
           userId={sync.user?.id}
           activeGameId={savedGameId}
           onOpenGame={handleOpenSavedGame}
-          onOpenImport={() => setImportOpen(true)}
+          onOpenImport={() => navigateMode("import")}
           onAnalyzeExternalGame={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
           onOpenExternalBoard={(pgn, src) => {
             setReview(null);
@@ -1634,41 +1704,6 @@ export function MiraChessWorkbench({
         onConfirm={() => void handleConfirmLeaveGame()}
       />
 
-      <ImportModal
-        open={importOpen}
-        lang={lang}
-        onClose={() => setImportOpen(false)}
-        onAnalyzePgn={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
-        onLoadPgn={(pgn, src) => {
-          setReview(null);
-          setReviewStage("moves");
-          setOverviewMeta(null);
-          autoReviewedLocalKeyRef.current = "";
-          setSavedGameId(null);
-          setSavedVersion(undefined);
-          setGameSource(src || "pgn_import");
-          setGameTitleInput("");
-          setLocalDraftKey(`import_${Date.now()}`);
-          setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-          navigateMode("analyze");
-          return game.loadPgn(pgn);
-        }}
-        onLoadFen={(fen) => {
-          setReview(null);
-          setReviewStage("moves");
-          setOverviewMeta(null);
-          autoReviewedLocalKeyRef.current = "";
-          setSavedGameId(null);
-          setSavedVersion(undefined);
-          setGameSource("manual");
-          setGameTitleInput("");
-          setLocalDraftKey(`fen_${Date.now()}`);
-          setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-          navigateMode("analyze");
-          return game.loadFen(fen);
-        }}
-      />
-
       <AccountModal
         open={accountOpen}
         lang={lang}
@@ -1729,24 +1764,6 @@ export function MiraChessWorkbench({
       )}
 
       <TurnstileVerifier />
-      <TelemetryDrawer
-        open={telemetryOpen}
-        lang={lang}
-        health={health}
-        depth={depth}
-        multiPv={multiPv}
-        showArrows={showArrows}
-        soundOn={soundOn}
-        onChangeDepth={setDepth}
-        onChangeMultiPv={setMultiPv}
-        onToggleArrows={() => setShowArrows((v) => !v)}
-        onToggleSound={() => {
-          const next = !soundOn;
-          setSoundOn(next);
-          setSoundEnabled(next);
-        }}
-        onClose={() => setTelemetryOpen(false)}
-      />
     </div>
   );
 }

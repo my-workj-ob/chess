@@ -15,14 +15,16 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/types";
 
+export type WorkbenchMode = "play" | "analyze" | "library" | "import" | "settings";
+
 interface AppSidebarProps {
-  mode: "play" | "analyze" | "library";
+  mode: WorkbenchMode;
   lang: Language;
   collapsed: boolean;
   mobileOpen: boolean;
   userName?: string;
   userElo?: number;
-  onSelectMode: (mode: "play" | "analyze" | "library") => void;
+  onSelectMode: (mode: WorkbenchMode) => void;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
   onOpenImport: () => void;
@@ -137,19 +139,27 @@ export function AppSidebar({
         <div className="border-t border-[#1D2431] pt-3 space-y-1">
           {utilityItems.map((item) => {
             const Icon = item.icon;
+            const active =
+              (item.key === "import" && mode === "import") ||
+              (item.key === "settings" && mode === "settings");
             return (
               <button
                 key={item.key}
                 type="button"
                 title={!isExpanded ? item.label : undefined}
+                aria-current={active ? "page" : undefined}
                 onClick={() => {
                   item.onClick();
                   if (closeAfterClick) {
                     onCloseMobile();
                   }
                 }}
-                className={`w-full h-9 rounded-lg flex items-center gap-3 px-2.5 text-xs text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#171D28] transition-colors cursor-pointer ${
+                className={`w-full h-9 rounded-lg flex items-center gap-3 px-2.5 text-xs transition-colors cursor-pointer ${
                   isExpanded ? "justify-start" : "justify-center"
+                } ${
+                  active
+                    ? "bg-[#10B981]/14 text-[#34D399] border border-[#10B981]/25 font-medium"
+                    : "text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#171D28] border border-transparent"
                 }`}
               >
                 <Icon className="w-[17px] h-[17px] shrink-0" />
