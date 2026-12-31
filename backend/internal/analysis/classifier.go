@@ -228,7 +228,9 @@ func ClassifyMove(
 
 	effectiveLoss := loss
 	if !isTopMove {
-		if cpLoss >= 250 && effectiveLoss < 28.0 {
+		if hasSacrifice && winAfter < 35.0 && cpLoss >= 50 && effectiveLoss < 30.0 {
+			effectiveLoss = 30.0
+		} else if cpLoss >= 250 && effectiveLoss < 28.0 {
 			effectiveLoss = 28.0
 		} else if cpLoss >= 140 && effectiveLoss < 18.0 {
 			effectiveLoss = 18.0
@@ -313,7 +315,7 @@ func ClassifyMove(
 }
 
 func FilterMotifsForCategory(cat MoveCategory, motifs []chess.TacticalMotif) []chess.TacticalMotif {
-	if cat != CategoryBlunder && cat != CategoryMistake {
+	if cat != CategoryBlunder && cat != CategoryMistake && cat != CategoryInaccuracy {
 		return motifs
 	}
 	filtered := make([]chess.TacticalMotif, 0, len(motifs))
