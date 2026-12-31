@@ -204,6 +204,10 @@ export function useGameSync() {
     setSyncStatus("syncing");
     let anyFailed = false;
     for (const entry of dirtyEntries) {
+      if (!entry.payload || (entry.payload.plyCount ?? 0) === 0) {
+        drafts[entry.localKey] = { ...entry, dirty: false };
+        continue;
+      }
       try {
         const saved = await saveLibraryGame(entry.payload);
         drafts[entry.localKey] = {
@@ -229,12 +233,12 @@ export function useGameSync() {
     saveOfflineDrafts(curUser.id, drafts);
     refreshPendingCount(curUser.id);
     if (anyFailed) {
-      setSyncStatus("failed");
+      setSyncStatus(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "syncing");
       if (retryTimerRef.current !== null) {
         window.clearTimeout(retryTimerRef.current);
       }
-      const nextDelay = Math.min(15000, retryDelayRef.current);
-      retryDelayRef.current = Math.min(15000, retryDelayRef.current * 2);
+      const nextDelay = Math.min(20000, retryDelayRef.current);
+      retryDelayRef.current = Math.min(20000, retryDelayRef.current * 2);
       retryTimerRef.current = window.setTimeout(() => {
         void flushPendingDrafts();
       }, nextDelay);
@@ -313,12 +317,12 @@ export function useGameSync() {
           setSyncStatus("saved");
           return null;
         }
-        setSyncStatus(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "failed");
+        setSyncStatus(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "syncing");
         if (retryTimerRef.current !== null) {
           window.clearTimeout(retryTimerRef.current);
         }
         const delay = retryDelayRef.current;
-        retryDelayRef.current = Math.min(15000, retryDelayRef.current * 2);
+        retryDelayRef.current = Math.min(20000, retryDelayRef.current * 2);
         retryTimerRef.current = window.setTimeout(() => {
           void flushPendingDrafts();
         }, delay);

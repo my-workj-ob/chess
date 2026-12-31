@@ -949,60 +949,43 @@ export function MiraChessWorkbench({
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            {mode === "analyze" && sync.syncStatus !== "idle" && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (sync.syncStatus === "failed" || sync.syncStatus === "offline") {
-                    void sync.flushPendingDrafts();
-                  }
-                }}
-                className={`hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded border text-[11px] font-medium cursor-pointer ${
-                  sync.syncStatus === "saved"
-                    ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#34D399]"
-                    : sync.syncStatus === "offline"
-                      ? "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#FBBF24]"
-                      : sync.syncStatus === "failed" || sync.syncStatus === "conflict"
-                        ? "border-[#EF4444]/40 bg-[#EF4444]/10 text-[#FCA5A5]"
+            {mode === "analyze" &&
+              game.moves.length > 0 &&
+              (sync.syncStatus === "saved" ||
+                sync.syncStatus === "saving" ||
+                sync.syncStatus === "syncing" ||
+                sync.syncStatus === "offline") && (
+                <div
+                  className={`hidden sm:inline-flex items-center gap-1 h-7 px-2 rounded border text-[11px] font-medium ${
+                    sync.syncStatus === "saved"
+                      ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#34D399]"
+                      : sync.syncStatus === "offline"
+                        ? "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#FBBF24]"
                         : "border-[#252E3E] bg-[#151B25] text-[#CBD5E1]"
-                }`}
-              >
-                {sync.syncStatus === "saving" || sync.syncStatus === "syncing" ? (
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                ) : sync.syncStatus === "offline" ? (
-                  <CloudOff className="w-3 h-3" />
-                ) : sync.syncStatus === "failed" || sync.syncStatus === "conflict" ? (
-                  <AlertCircle className="w-3 h-3" />
-                ) : (
-                  <Cloud className="w-3 h-3" />
-                )}
-                <span>
-                  {sync.syncStatus === "saving"
-                    ? lang === "uz"
-                      ? "Saqlanmoqda..."
-                      : "Saving..."
-                    : sync.syncStatus === "syncing"
+                  }`}
+                >
+                  {sync.syncStatus === "saving" || sync.syncStatus === "syncing" ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : sync.syncStatus === "offline" ? (
+                    <CloudOff className="w-3 h-3" />
+                  ) : (
+                    <Cloud className="w-3 h-3" />
+                  )}
+                  <span>
+                    {sync.syncStatus === "saved"
                       ? lang === "uz"
-                        ? "Sinxronlanmoqda..."
-                        : "Syncing..."
-                      : sync.syncStatus === "saved"
+                        ? "Saqlandi"
+                        : "Saved"
+                      : sync.syncStatus === "offline"
                         ? lang === "uz"
-                          ? "Saqlandi"
-                          : "Saved"
-                        : sync.syncStatus === "offline"
-                          ? lang === "uz"
-                            ? "Oflayn"
-                            : "Offline"
-                          : sync.syncStatus === "conflict"
-                            ? lang === "uz"
-                              ? "Ziddiyat"
-                              : "Conflict"
-                            : lang === "uz"
-                              ? "Saqlab bo'lmadi"
-                              : "Failed to save"}
-                </span>
-              </button>
-            )}
+                          ? "Oflayn"
+                          : "Offline"
+                        : lang === "uz"
+                          ? "Sinxronlanmoqda..."
+                          : "Syncing..."}
+                  </span>
+                </div>
+              )}
 
             {mode === "analyze" && (
               <>
