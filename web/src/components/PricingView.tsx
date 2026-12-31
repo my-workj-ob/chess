@@ -10,6 +10,7 @@ interface PricingViewProps {
 }
 
 export function PricingView({ lang }: PricingViewProps) {
+  const [mobileTab, setMobileTab] = useState<"plans" | "feedback">("plans");
   const [message, setMessage] = useState("");
   const [contact, setContact] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -148,129 +149,165 @@ export function PricingView({ lang }: PricingViewProps) {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-[1060px] mx-auto w-full px-3 sm:px-6 py-5 sm:py-8 space-y-8">
-        <div className="text-center max-w-2xl mx-auto space-y-2">
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 text-[11px] font-semibold text-[#34D399]">
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{lang === "uz" ? "Hozircha barchasi bepul ochiq" : "Currently free during launch"}</span>
+      <div className="max-w-[1320px] mx-auto w-full px-3 sm:px-6 py-4 sm:py-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 text-[11px] font-semibold text-[#34D399]">
+              <Sparkles className="w-3 h-3" />
+              <span>{lang === "uz" ? "Hozircha barchasi bepul ochiq" : "Currently free during launch"}</span>
+            </div>
+            <h1 className="text-lg sm:text-2xl font-semibold text-[#F8FAFC] tracking-tight">
+              {lang === "uz" ? "MiraChess Tariflari" : "MiraChess Pricing"}
+            </h1>
+            <p className="text-xs text-[#94A3B8] max-w-xl">
+              {lang === "uz"
+                ? "Hamyonbop, adolatli va o'zbek shaxmatchilari uchun yaratilgan tariflar. Pullik obunalar tez kunda ishga tushadi."
+                : "Fair, accessible plans built for everyday chess players and coaches. Paid tiers are launching soon."}
+            </p>
           </div>
-          <h1 className="text-xl sm:text-3xl font-semibold text-[#F8FAFC] tracking-tight">
-            {lang === "uz" ? "MiraChess Tariflari" : "MiraChess Pricing"}
-          </h1>
-          <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed">
-            {lang === "uz"
-              ? "Hamyonbop, adolatli va o'zbek shaxmatchilari uchun yaratilgan tariflar. Pullik obunalar tez kunda ishga tushadi."
-              : "Fair, accessible plans built for everyday chess players and coaches. Paid tiers are launching soon."}
-          </p>
-        </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
-          {plans.map((plan) => (
-            <div
-              key={plan.id}
-              className={`rounded-xl border p-5 flex flex-col justify-between space-y-5 ${
-                plan.highlighted
-                  ? "border-[#10B981]/50 bg-[#121922]"
-                  : "border-[#232B38] bg-[#12161E]"
+          <div className="xl:hidden inline-flex items-center p-0.5 rounded-lg border border-[#232B38] bg-[#0F131A] self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setMobileTab("plans")}
+              className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                mobileTab === "plans"
+                  ? "bg-[#10B981]/18 text-[#34D399]"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
               }`}
             >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[#F8FAFC]">{plan.name}</h2>
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                      plan.highlighted
-                        ? "bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30"
-                        : "bg-[#1A2230] text-[#94A3B8]"
-                    }`}
-                  >
-                    {plan.badge}
-                  </span>
-                </div>
+              {lang === "uz" ? "Tariflar" : "Plans"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMobileTab("feedback")}
+              className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mobileTab === "feedback"
+                  ? "bg-[#10B981]/18 text-[#34D399]"
+                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>{lang === "uz" ? "Fikr va takliflar" : "Feedback"}</span>
+            </button>
+          </div>
+        </div>
 
-                <div>
-                  <div className="flex items-baseline gap-1">
-                    <span className="font-mono text-2xl font-bold text-[#F8FAFC]">
-                      {plan.price}
-                    </span>
-                    {plan.period && (
-                      <span className="text-xs text-[#64748B]">{plan.period}</span>
-                    )}
-                  </div>
-                  <p className="text-xs text-[#94A3B8] mt-1.5 leading-relaxed">{plan.desc}</p>
-                </div>
-
-                <ul className="space-y-2.5 pt-2 border-t border-[#1E2532]">
-                  {plan.features.map((feat) => (
-                    <li key={feat} className="flex items-start gap-2 text-xs text-[#CBD5E1]">
-                      <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="space-y-2 pt-2">
-                <button
-                  type="button"
-                  disabled
-                  className="w-full h-10 rounded-lg border border-[#252E3E] bg-[#171D28] text-[#64748B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-not-allowed opacity-75"
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_340px] gap-4 items-start">
+          <div className={mobileTab === "plans" ? "space-y-3" : "hidden xl:block space-y-3"}>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 items-stretch">
+              {plans.map((plan) => (
+                <div
+                  key={plan.id}
+                  className={`rounded-xl border p-4 flex flex-col justify-between space-y-4 ${
+                    plan.highlighted
+                      ? "border-[#10B981]/50 bg-[#121922]"
+                      : "border-[#232B38] bg-[#12161E]"
+                  }`}
                 >
-                  <Clock className="w-3.5 h-3.5" />
-                  <span>{lang === "uz" ? "Tez kunda" : "Coming soon"}</span>
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-[#F8FAFC]">{plan.name}</h2>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          plan.highlighted
+                            ? "bg-[#10B981]/15 text-[#34D399] border border-[#10B981]/30"
+                            : "bg-[#1A2230] text-[#94A3B8]"
+                        }`}
+                      >
+                        {plan.badge}
+                      </span>
+                    </div>
 
-        <div className="text-center text-xs text-[#64748B]">
-          {lang === "uz"
-            ? "Tez kunda — hozircha barcha tahlil va Shaxmat DNK imkoniyatlaridan bepul foydalanishingiz mumkin."
-            : "Coming soon — all analysis and Chess DNA features are free to try right now."}
-        </div>
+                    <div>
+                      <div className="flex items-baseline gap-1">
+                        <span className="font-mono text-2xl font-bold text-[#F8FAFC]">
+                          {plan.price}
+                        </span>
+                        {plan.period && (
+                          <span className="text-xs text-[#64748B]">{plan.period}</span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#94A3B8] mt-1.5 leading-relaxed">{plan.desc}</p>
+                    </div>
 
-        <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-5 sm:p-6 max-w-2xl mx-auto space-y-4">
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
-              <MessageSquare className="w-4 h-4 text-[#10B981]" />
+                    <ul className="space-y-2 pt-2.5 border-t border-[#1E2532]">
+                      {plan.features.map((feat) => (
+                        <li key={feat} className="flex items-start gap-2 text-xs text-[#CBD5E1]">
+                          <Check className="w-3.5 h-3.5 text-[#10B981] shrink-0 mt-0.5" />
+                          <span>{feat}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full h-9 rounded-lg border border-[#252E3E] bg-[#171D28] text-[#64748B] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-not-allowed opacity-75"
+                    >
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>{lang === "uz" ? "Tez kunda" : "Coming soon"}</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-semibold text-[#F8FAFC]">
-                {lang === "uz" ? "Fikr va takliflaringiz biz uchun juda muhim" : "Share your feedback with us"}
-              </h2>
-              <p className="text-xs text-[#94A3B8] mt-0.5 leading-relaxed">
-                {lang === "uz"
-                  ? "MiraChess’da nima yoqdi, nima yetishmayapti yoki qaysi funksiya uchun pul to'lashga tayyor bo'lardingiz? Yozib qoldiring — har bir xabarni shaxsan o'qiymiz."
-                  : "What do you love, what is missing, or what feature would you happily pay for? Every message is read directly by the founders."}
-              </p>
+
+            <div className="text-xs text-[#64748B] px-1">
+              {lang === "uz"
+                ? "Tez kunda — hozircha barcha tahlil va Shaxmat DNK imkoniyatlaridan bepul foydalanishingiz mumkin."
+                : "Coming soon — all analysis and Chess DNA features are free to try right now."}
             </div>
           </div>
 
-          {submitted ? (
-            <div className="rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 p-4 flex items-center gap-2.5 text-xs text-[#34D399]">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>
-                {lang === "uz"
-                  ? "Rahmat! Fikr-mulohazangiz muvaffaqiyatli qabul qilindi."
-                  : "Thank you! Your feedback has been received."}
-              </span>
+          <div
+            className={
+              mobileTab === "feedback"
+                ? "rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-4"
+                : "hidden xl:block rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-4"
+            }
+          >
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
+                <MessageSquare className="w-4 h-4 text-[#10B981]" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-[#F8FAFC]">
+                  {lang === "uz" ? "Fikr va takliflar" : "Feedback"}
+                </h2>
+                <p className="text-[11px] text-[#94A3B8] mt-0.5 leading-relaxed">
+                  {lang === "uz"
+                    ? "Nima yoqdi, nima yetishmayapti yoki qulay narx bo'yicha fikringizni yozib qoldiring."
+                    : "Tell us what you love, what is missing, or what feels like a fair price."}
+                </p>
+              </div>
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <textarea
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                rows={4}
-                maxLength={2000}
-                placeholder={
-                  lang === "uz"
-                    ? "Fikr-mulohazangiz, taklifingiz yoki qulay narx bo'yicha fikringizni shu yerga yozing..."
-                    : "Write your feedback, feature requests, or fair pricing thoughts here..."
-                }
-                className="w-full rounded-lg border border-[#252E3E] bg-[#0D1017] p-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-              />
-              <div className="flex flex-col sm:flex-row gap-2.5">
+
+            {submitted ? (
+              <div className="rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 p-3.5 flex items-center gap-2 text-xs text-[#34D399]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === "uz"
+                    ? "Rahmat! Fikr-mulohazangiz muvaffaqiyatli qabul qilindi."
+                    : "Thank you! Your feedback has been received."}
+                </span>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="space-y-2.5">
+                <textarea
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  rows={6}
+                  maxLength={2000}
+                  placeholder={
+                    lang === "uz"
+                      ? "Fikr-mulohazangiz, taklifingiz yoki qulay narx bo'yicha fikringizni shu yerga yozing..."
+                      : "Write your feedback, feature requests, or fair pricing thoughts here..."
+                  }
+                  className="w-full rounded-lg border border-[#252E3E] bg-[#0D1017] p-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                />
                 <input
                   type="text"
                   value={contact}
@@ -281,12 +318,12 @@ export function PricingView({ lang }: PricingViewProps) {
                       ? "Telegram @username yoki email (ixtiyoriy)"
                       : "Telegram @username or email (optional)"
                   }
-                  className="flex-1 h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+                  className="w-full h-9 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
                 />
                 <button
                   type="submit"
                   disabled={submitting || message.trim().length < 3}
-                  className="h-10 px-5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                  className="w-full h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                 >
                   {submitting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -295,12 +332,10 @@ export function PricingView({ lang }: PricingViewProps) {
                   )}
                   <span>{lang === "uz" ? "Fikr yuborish" : "Send Feedback"}</span>
                 </button>
-              </div>
-              {error && (
-                <div className="text-xs text-[#FCA5A5]">{error}</div>
-              )}
-            </form>
-          )}
+                {error && <div className="text-xs text-[#FCA5A5]">{error}</div>}
+              </form>
+            )}
+          </div>
         </div>
       </div>
     </div>
