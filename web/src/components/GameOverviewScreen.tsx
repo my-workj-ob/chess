@@ -74,8 +74,8 @@ export function GameOverviewScreen({
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#0B0E13]">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-        <div className="max-w-[560px] w-full mx-auto px-3 sm:px-5 py-3.5 sm:py-6 space-y-3.5">
-          <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 flex items-center justify-between gap-3">
+        <div className="max-w-[1060px] w-full mx-auto px-3 sm:px-6 py-3.5 sm:py-5 space-y-4">
+          <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-3.5 sm:p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-full bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center shrink-0">
                 <Trophy className="w-5 h-5 text-[#10B981]" />
@@ -93,16 +93,34 @@ export function GameOverviewScreen({
               </div>
             </div>
 
-            {onBackToPlay && (
-              <button
-                type="button"
-                onClick={onBackToPlay}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#CBD5E1] shrink-0 cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{lang === "uz" ? "Yangi o'yin" : "New game"}</span>
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {review && !loading && (
+                <button
+                  type="button"
+                  onClick={() => onStartMoveReview(review.plies.length > 0 ? 1 : 0)}
+                  className="hidden lg:inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>
+                    {lang === "uz"
+                      ? "Yurishlarni tahlil qilish"
+                      : "Review Moves"}
+                  </span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {onBackToPlay && (
+                <button
+                  type="button"
+                  onClick={onBackToPlay}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#CBD5E1] shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{lang === "uz" ? "Yangi o'yin" : "New game"}</span>
+                </button>
+              )}
+            </div>
           </div>
 
           {loading ? (
@@ -307,38 +325,72 @@ export function GameOverviewScreen({
               </div>
             </div>
           ) : review ? (
-            <>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="rounded-xl border border-[#252E3E] bg-[#12161E] p-3.5 text-center space-y-1">
-                  <div className="text-[11px] font-medium text-[#94A3B8] truncate">
-                    {whiteName || t.whiteCol}
+            <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] gap-4 items-start">
+              <div className="space-y-3.5 min-w-0">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-[#252E3E] bg-[#12161E] p-3.5 text-center space-y-1">
+                    <div className="text-[11px] font-medium text-[#94A3B8] truncate">
+                      {whiteName || t.whiteCol}
+                    </div>
+                    <div className="font-mono text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                      {review.white.accuracy.toFixed(1)}%
+                    </div>
+                    <div className="text-[11px] text-[#64748B]">{t.whiteAccuracy}</div>
                   </div>
-                  <div className="font-mono text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
-                    {review.white.accuracy.toFixed(1)}%
+
+                  <div className="rounded-xl border border-[#252E3E] bg-[#12161E] p-3.5 text-center space-y-1">
+                    <div className="text-[11px] font-medium text-[#94A3B8] truncate">
+                      {blackName || t.blackCol}
+                    </div>
+                    <div className="font-mono text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
+                      {review.black.accuracy.toFixed(1)}%
+                    </div>
+                    <div className="text-[11px] text-[#64748B]">{t.blackAccuracy}</div>
                   </div>
-                  <div className="text-[11px] text-[#64748B]">{t.whiteAccuracy}</div>
                 </div>
 
-                <div className="rounded-xl border border-[#252E3E] bg-[#12161E] p-3.5 text-center space-y-1">
-                  <div className="text-[11px] font-medium text-[#94A3B8] truncate">
-                    {blackName || t.blackCol}
+                <EvalGraph
+                  plies={review.plies}
+                  currentPly={0}
+                  lang={lang}
+                  onSelectPly={(ply) => onStartMoveReview(ply)}
+                />
+
+                {review.criticalMoments.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1] px-0.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
+                      <span>{t.criticalMoments}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {review.criticalMoments.slice(0, 4).map((cm) => (
+                        <button
+                          key={cm.ply}
+                          type="button"
+                          onClick={() => onStartMoveReview(cm.ply)}
+                          className="w-full text-left px-3 py-2.5 rounded-lg border border-[#232B38] bg-[#12161E] hover:border-[#2F3C50] transition-colors cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="inline-flex items-center gap-2 font-mono font-semibold text-[#F8FAFC]">
+                              <MoveBadgeIcon category={cm.category} size={18} />
+                              <span>
+                                {cm.moveNum}.{cm.side === "b" ? ".." : ""} {cm.san}
+                              </span>
+                            </span>
+                            <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" />
+                          </div>
+                          <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed line-clamp-2">
+                            {lang === "uz" ? cm.summaryUz : cm.summaryEn}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="font-mono text-2xl sm:text-3xl font-bold text-[#F8FAFC]">
-                    {review.black.accuracy.toFixed(1)}%
-                  </div>
-                  <div className="text-[11px] text-[#64748B]">{t.blackAccuracy}</div>
-                </div>
+                )}
               </div>
 
-              <EvalGraph
-                plies={review.plies}
-                currentPly={0}
-                lang={lang}
-                onSelectPly={(ply) => onStartMoveReview(ply)}
-              />
-
               <div className="rounded-xl border border-[#232B38] bg-[#12161E] divide-y divide-[#1D2431] overflow-hidden">
-                <div className="grid grid-cols-[1fr_56px_56px] gap-2 items-center px-3.5 py-2 bg-[#151A24] text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
+                <div className="grid grid-cols-[1fr_56px_56px] gap-2 items-center px-4 py-2.5 bg-[#151A24] text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
                   <span>{t.categoryCol}</span>
                   <span className="text-right">{t.whiteCol}</span>
                   <span className="text-right">{t.blackCol}</span>
@@ -349,7 +401,7 @@ export function GameOverviewScreen({
                   return (
                     <div
                       key={key}
-                      className="grid grid-cols-[1fr_56px_56px] gap-2 items-center px-3.5 py-2 text-xs"
+                      className="grid grid-cols-[1fr_56px_56px] gap-2 items-center px-4 py-2.5 text-xs"
                     >
                       <span className={`inline-flex items-center gap-2 font-medium ${CATEGORY_TEXT_CLASS[key]}`}>
                         <MoveBadgeIcon category={key} size={20} />
@@ -365,45 +417,13 @@ export function GameOverviewScreen({
                   );
                 })}
               </div>
-
-              {review.criticalMoments.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#CBD5E1] px-0.5">
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#F59E0B]" />
-                    <span>{t.criticalMoments}</span>
-                  </div>
-                  <div className="space-y-1.5">
-                    {review.criticalMoments.slice(0, 4).map((cm) => (
-                      <button
-                        key={cm.ply}
-                        type="button"
-                        onClick={() => onStartMoveReview(cm.ply)}
-                        className="w-full text-left px-3 py-2.5 rounded-lg border border-[#232B38] bg-[#12161E] hover:border-[#2F3C50] transition-colors cursor-pointer"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="inline-flex items-center gap-2 font-mono font-semibold text-[#F8FAFC]">
-                            <MoveBadgeIcon category={cm.category} size={18} />
-                            <span>
-                              {cm.moveNum}.{cm.side === "b" ? ".." : ""} {cm.san}
-                            </span>
-                          </span>
-                          <ChevronRight className="w-4 h-4 text-[#64748B] shrink-0" />
-                        </div>
-                        <p className="text-[11px] text-[#94A3B8] mt-1 leading-relaxed line-clamp-2">
-                          {lang === "uz" ? cm.summaryUz : cm.summaryEn}
-                        </p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+            </div>
           ) : null}
         </div>
       </div>
 
       {review && !loading && (
-        <div className="shrink-0 border-t border-[#1E2532] bg-[#0F131A] px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+        <div className="lg:hidden shrink-0 border-t border-[#1E2532] bg-[#0F131A] px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
           <div className="max-w-[560px] mx-auto">
             <button
               type="button"
