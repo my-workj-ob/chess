@@ -30,7 +30,6 @@ $mgmtEnv = Read-EnvMap $mgmtEnvPath
 
 if (-not $mgmtEnv.ContainsKey("CHESSUZ_ADMIN_KEY") -or [string]::IsNullOrWhiteSpace($mgmtEnv["CHESSUZ_ADMIN_KEY"]) -or $mgmtEnv["CHESSUZ_ADMIN_KEY"] -like "replace-with*") {
     $generatedKey = New-RandomHex 32
-    $dbLine = if ($mainEnv.ContainsKey("DATABASE_URL")) { "DATABASE_URL=" + $mainEnv["DATABASE_URL"] } else { "" }
     $lines = @(
         "CHESSUZ_ENV=management",
         "CHESSUZ_ADMIN_ENABLED=true",
@@ -41,7 +40,9 @@ if (-not $mgmtEnv.ContainsKey("CHESSUZ_ADMIN_KEY") -or [string]::IsNullOrWhiteSp
         "NEXT_PUBLIC_ADMIN_MODE=management",
         "NEXT_PUBLIC_API_BASE=http://127.0.0.1:8090"
     )
-    if ($dbLine) { $lines += $dbLine }
+    if ($mainEnv.ContainsKey("DATABASE_URL") -and $mainEnv["DATABASE_URL"]) {
+        $lines += ("DATABASE_URL=" + $mainEnv["DATABASE_URL"])
+    }
     Set-Content -Path $mgmtEnvPath -Value ($lines -join "`n") -Encoding UTF8
     $mgmtEnv = Read-EnvMap $mgmtEnvPath
     Write-Host "Yangi xavfsiz admin kaliti .env.management faylida yaratildi." -ForegroundColor Green
@@ -53,6 +54,20 @@ $totpSecret = if ($mgmtEnv.ContainsKey("CHESSUZ_ADMIN_TOTP_SECRET")) { $mgmtEnv[
 
 $goExe = Join-Path $env:LOCALAPPDATA "Programs\go\bin\go.exe"
 if (-not (Test-Path $goExe)) { $goExe = "go" }
+
+$env:CHESSUZ_ENV = "management"
+$env:CHESSUZ_ADMIN_ENABLED = "true"
+$env:CHESSUZ_LISTEN_ADDR = "127.0.0.1:8090"
+$env:CHESSUZ_ALLOWED_ORIGINS = "http://localhost:3001,http://127.0.0.1:3001"
+$env:CHESSUZ_ADMIN_KEY = $adminKey
+$env:CHESSUZ_ADMIN_TOTP_SECRET = $totpSecret
+$env:TELEGRAM_BOT_TOKEN = " "
+if ($dbUrl) {
+    $env:DATABASE_URL = $dbUrl
+}
+$env:NEXT_PUBLIC_ADMIN_MODE = "management"
+$env:NEXT_PUBLIC_API_BASE = "http://127.0.0.1:8090"
+$env:PATH = "C:\Program Files\nodejs;" + $env:PATH
 
 Write-Host ""
 Write-Host "=== MiraChess Private Management Environment ===" -ForegroundColor Cyan
@@ -66,27 +81,40 @@ if ($totpSecret) {
 Write-Host "Public mirachess.online /admin esa 404 bo'lib yopiq qoladi." -ForegroundColor Gray
 Write-Host ""
 
-$backendCmd = @"
-`$env:CHESSUZ_ENV='management'
-`$env:CHESSUZ_ADMIN_ENABLED='true'
-`$env:CHESSUZ_LISTEN_ADDR='127.0.0.1:8090'
-`$env:CHESSUZ_ALLOWED_ORIGINS='http://localhost:3001,http://127.0.0.1:3001'
-`$env:CHESSUZ_ADMIN_KEY='$adminKey'
-`$env:CHESSUZ_ADMIN_TOTP_SECRET='$totpSecret'
-`$env:TELEGRAM_BOT_TOKEN=' '
-`$env:DATABASE_URL='$dbUrl'
-Set-Location '$root\backend'
-& '$goExe' run ./cmd/server
-"@
+$backendReady = $false
+try {
+    $h = Invoke-WebRequest -Uri "http://127.0.0.1:8090/api/v1/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+    if ($h.StatusCode -eq 200) { $backendReady = $true }
+} catch {}
 
-$frontendCmd = @"
-`$env:PATH='C:\Program Files\nodejs;' + `$env:PATH
-`$env:NEXT_PUBLIC_ADMIN_MODE='management'
-`$env:NEXT_PUBLIC_API_BASE='http://127.0.0.1:8090'
-Set-Location '$root\web'
-npx next dev -p 3001
-"@
+if (-not $backendReady) {
+    Write-Host "Management backend (127.0.0.1:8090) ishga tushirilmoqda..." -ForegroundColor Cyan
+    Start-Process -FilePath $goExe -ArgumentList "run", "./cmd/server" -WorkingDirectory (Join-Path $root "backend")
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 1
+        try {
+            $h = Invoke-WebRequest -Uri "http://127.0.0.1:8090/api/v1/health" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+            if ($h.StatusCode -eq 200) {
+                $backendReady = $true
+                break
+            }
+        } catch {}
+    }
+}
 
-Start-Process powershell -ArgumentList "-NoExit", "-Command", $backendCmd
-Start-Sleep -Seconds 2
-Start-Process powershell -ArgumentList "-NoExit", "-Command", $frontendCmd
+if ($backendReady) {
+    Write-Host "Backend tayyor: http://127.0.0.1:8090" -ForegroundColor Green
+} else {
+    Write-Host "Ogohlantirish: backend 8090 portda hali javob bermadi, oynani tekshiring." -ForegroundColor Red
+}
+
+$frontendReady = $false
+try {
+    $f = Invoke-WebRequest -Uri "http://127.0.0.1:3001/admin" -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+    if ($f.StatusCode -eq 200) { $frontendReady = $true }
+} catch {}
+
+if (-not $frontendReady) {
+    Write-Host "Management frontend (localhost:3001) ishga tushirilmoqda..." -ForegroundColor Cyan
+    Start-Process -FilePath "powershell" -ArgumentList "-NoExit", "-Command", "npx next dev -p 3001" -WorkingDirectory (Join-Path $root "web")
+}
