@@ -205,7 +205,7 @@ export function GameLibraryView({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="max-w-[1040px] w-full mx-auto px-3 sm:px-5 py-3 sm:py-5 space-y-3.5">
+      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-base font-semibold text-[#F8FAFC]">
