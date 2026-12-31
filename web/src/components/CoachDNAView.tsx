@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import {
   ArrowRight,
@@ -10,19 +10,33 @@ import {
   Download,
   Eye,
   Flame,
+  Globe,
   Lightbulb,
   Loader2,
   RotateCcw,
   Sparkles,
+  Square as StopIcon,
   Target,
   TrendingUp,
 } from "lucide-react";
+import { fetchExternalGamesPage, requestFullReview } from "@/lib/api";
 import { playChessSound } from "@/lib/chessSounds";
 import {
   fetchCoachDNA,
   type CoachDNAReport,
   type PersonalPuzzle,
 } from "@/lib/guestAnalyticsApi";
+import {
+  LibraryDuplicateError,
+  saveGameAnalysisToLibrary,
+  saveLibraryGame,
+  type SaveGamePayload,
+} from "@/lib/libraryApi";
+import {
+  computeGameFingerprint,
+  getMainlineNodes,
+  importPGNToTree,
+} from "@/lib/moveTree";
 import type { Language } from "@/lib/types";
 import { BoardViewport, type BoardArrow } from "./BoardViewport";
 import { MoveBadgeIcon } from "./MoveBadgeIcon";
@@ -91,15 +105,156 @@ export function CoachDNAView({
   const [boardFen, setBoardFen] = useState("");
   const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | undefined>(undefined);
 
-  const loadReport = useCallback(async () => {
-    setLoading(true);
+  const [batchSource, setBatchSource] = useState<"chesscom" | "lichess">("chesscom");
+  const [batchUsername, setBatchUsername] = useState("");
+  const [batchCount, setBatchCount] = useState<number>(10);
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchDone, setBatchDone] = useState(0);
+  const [batchTotal, setBatchTotal] = useState(0);
+  const [batchCurrentLabel, setBatchCurrentLabel] = useState("");
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const batchAbortRef = useRef(false);
+
+  const loadReport = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const data = await fetchCoachDNA();
       setReport(data);
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, []);
+
+  const handleBatchAnalyze = useCallback(async () => {
+    const cleanUser = batchUsername.trim();
+    if (!cleanUser || batchRunning) {
+      return;
+    }
+    batchAbortRef.current = false;
+    setBatchRunning(true);
+    setBatchError(null);
+    setBatchDone(0);
+    setBatchTotal(0);
+    setBatchCurrentLabel(
+      lang === "uz"
+        ? `${batchSource === "chesscom" ? "Chess.com" : "Lichess"} o'yinlari yuklanmoqda...`
+        : `Fetching ${batchSource === "chesscom" ? "Chess.com" : "Lichess"} games...`
+    );
+
+    try {
+      const page = await fetchExternalGamesPage(batchSource, cleanUser, batchCount, "");
+      const games = page.games.filter((g) => g.pgn && g.pgn.trim().length > 10);
+      if (games.length === 0) {
+        setBatchError(
+          lang === "uz"
+            ? "Ushbu foydalanuvchida tahlil qilinadigan o'yinlar topilmadi."
+            : "No games found for this username."
+        );
+        return;
+      }
+
+      setBatchTotal(games.length);
+      let completed = 0;
+
+      for (const g of games) {
+        if (batchAbortRef.current) {
+          break;
+        }
+        const title = `${g.white || "White"} — ${g.black || "Black"}`;
+        setBatchCurrentLabel(title);
+
+        try {
+          const parsed = importPGNToTree(g.pgn);
+          if (!parsed.ok || !parsed.tree) {
+            completed++;
+            setBatchDone(completed);
+            continue;
+          }
+          const headers = parsed.headers || {};
+          const mainline = getMainlineNodes(parsed.tree);
+          if (mainline.length < 4) {
+            completed++;
+            setBatchDone(completed);
+            continue;
+          }
+          const lastNode = mainline[mainline.length - 1];
+          const payload: SaveGamePayload = {
+            title,
+            whitePlayer: g.white || headers.White || "",
+            blackPlayer: g.black || headers.Black || "",
+            whiteRating: g.whiteRating,
+            blackRating: g.blackRating,
+            result: g.result || headers.Result || "*",
+            gameDate: g.date || headers.Date || "",
+            timeControl: g.timeControl || headers.TimeControl || "",
+            tournament: headers.Event || "",
+            openingName: g.opening || "",
+            ecoCode: headers.ECO || "",
+            source: batchSource,
+            status: "completed",
+            initialFen: parsed.tree.startFen,
+            currentFen: lastNode.fen,
+            previewFen: lastNode.fen,
+            plyCount: mainline.length,
+            isFavorite: false,
+            userNotes: "",
+            lastViewedNodeId: lastNode.id,
+            boardOrientation: g.black?.toLowerCase() === cleanUser.toLowerCase() ? "b" : "w",
+            tree: parsed.tree,
+            contentFingerprint: computeGameFingerprint(
+              parsed.tree,
+              {
+                White: g.white || headers.White || "",
+                Black: g.black || headers.Black || "",
+                Date: g.date || headers.Date || "",
+              },
+              batchSource
+            ),
+            allowDuplicate: false,
+          };
+
+          let targetGameId = "";
+          let alreadyAnalyzed = false;
+          try {
+            const saved = await saveLibraryGame(payload);
+            targetGameId = saved.id;
+          } catch (saveErr) {
+            if (saveErr instanceof LibraryDuplicateError && saveErr.existingId) {
+              targetGameId = saveErr.existingId;
+              if (saveErr.game?.analysisStatus === "complete") {
+                alreadyAnalyzed = true;
+              }
+            }
+          }
+
+          if (targetGameId && !alreadyAnalyzed && !batchAbortRef.current) {
+            const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 1 });
+            await saveGameAnalysisToLibrary(targetGameId, rev, rev.plies.length).catch(() => {});
+          }
+        } catch {}
+
+        completed++;
+        setBatchDone(completed);
+        await loadReport(true);
+      }
+    } catch (err) {
+      setBatchError(
+        err instanceof Error
+          ? err.message
+          : lang === "uz"
+            ? "O'yinlarni yuklab bo'lmadi."
+            : "Could not fetch games."
+      );
+    } finally {
+      setBatchRunning(false);
+      setBatchCurrentLabel("");
+      await loadReport(true);
+    }
+  }, [batchUsername, batchSource, batchCount, batchRunning, lang, loadReport]);
 
   useEffect(() => {
     setSolvedIds(loadSolvedIds());
@@ -211,6 +366,118 @@ export function CoachDNAView({
     setActiveIdx((activeIdx + 1) % puzzles.length);
   };
 
+  const batchScannerCard = (
+    <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 space-y-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-[#F8FAFC] flex items-center gap-1.5">
+            <Globe className="w-3.5 h-3.5 text-[#10B981]" />
+            <span>
+              {lang === "uz"
+                ? "Oxirgi 5–20 ta o'yiningizdan avtomatik Shaxmat DNK yaratish"
+                : "Auto-build Chess DNA from your last 5–20 games"}
+            </span>
+          </div>
+          <p className="text-[11px] text-[#94A3B8] mt-0.5">
+            {lang === "uz"
+              ? "Chess.com yoki Lichess nikingizni kiriting — tizim oxirgi o'yinlaringizni ketma-ket tahlil qilib DNK va shaxsiy mashqlaringizni tuzadi."
+              : "Enter your Chess.com or Lichess username — we analyze your recent games in batch and build your DNA & puzzles live."}
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col sm:flex-row gap-2">
+        <select
+          aria-label="Platform"
+          disabled={batchRunning}
+          value={batchSource}
+          onChange={(e) => setBatchSource(e.target.value as "chesscom" | "lichess")}
+          className="h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9]"
+        >
+          <option value="chesscom">Chess.com</option>
+          <option value="lichess">Lichess</option>
+        </select>
+
+        <input
+          type="text"
+          disabled={batchRunning}
+          value={batchUsername}
+          onChange={(e) => setBatchUsername(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              void handleBatchAnalyze();
+            }
+          }}
+          placeholder={lang === "uz" ? "Username kiriting (masalan: MagnusCarlsen)" : "Enter username"}
+          className="flex-1 h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
+        />
+
+        <select
+          aria-label="Games count"
+          disabled={batchRunning}
+          value={batchCount}
+          onChange={(e) => setBatchCount(Number(e.target.value))}
+          className="h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs font-mono text-[#F1F5F9]"
+        >
+          <option value={5}>{lang === "uz" ? "5 ta o'yin" : "5 games"}</option>
+          <option value={10}>{lang === "uz" ? "10 ta o'yin" : "10 games"}</option>
+          <option value={20}>{lang === "uz" ? "20 ta o'yin" : "20 games"}</option>
+        </select>
+
+        {batchRunning ? (
+          <button
+            type="button"
+            onClick={() => {
+              batchAbortRef.current = true;
+            }}
+            className="h-10 px-4 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 hover:bg-[#EF4444]/25 text-[#FCA5A5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <StopIcon className="w-3.5 h-3.5 fill-current" />
+            <span>{lang === "uz" ? "To'xtatish" : "Stop"}</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={!batchUsername.trim()}
+            onClick={() => void handleBatchAnalyze()}
+            className="h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{lang === "uz" ? "DNK yaratish" : "Build DNA"}</span>
+          </button>
+        )}
+      </div>
+
+      {batchRunning && (
+        <div className="space-y-1.5 pt-1">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="text-[#CBD5E1] inline-flex items-center gap-1.5 truncate">
+              <Loader2 className="w-3.5 h-3.5 text-[#10B981] animate-spin shrink-0" />
+              <span className="truncate">{batchCurrentLabel}</span>
+            </span>
+            <span className="font-mono text-[#34D399] shrink-0">
+              {batchTotal > 0 ? `${batchDone} / ${batchTotal}` : "..."}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-[#1C2330] overflow-hidden">
+            <div
+              className="h-full bg-[#10B981] transition-all duration-300"
+              style={{
+                width: `${batchTotal > 0 ? Math.max(6, Math.round((batchDone / batchTotal) * 100)) : 10}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {batchError && (
+        <div className="px-3 py-2 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 text-xs text-[#FCA5A5]">
+          {batchError}
+        </div>
+      )}
+    </div>
+  );
+
   if (loading) {
     return (
       <div className="flex-1 min-h-0 flex items-center justify-center p-6">
@@ -276,21 +543,23 @@ export function CoachDNAView({
               </div>
             </div>
 
+            {batchScannerCard}
+
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={onGoImport}
-                className="h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer transition-colors"
+                className="h-9 px-3.5 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#E2E8F0] text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <Download className="w-4 h-4" />
-                <span>{lang === "uz" ? "Chess.com / Lichess dan yuklash" : "Import from Chess.com / Lichess"}</span>
+                <Download className="w-3.5 h-3.5 text-[#10B981]" />
+                <span>{lang === "uz" ? "PGN / FEN yuklash" : "Import PGN / FEN"}</span>
               </button>
               <button
                 type="button"
                 onClick={onGoAnalyze}
-                className="h-10 px-4 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#E2E8F0] text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
+                className="h-9 px-3.5 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#E2E8F0] text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
-                <Target className="w-4 h-4 text-[#10B981]" />
+                <Target className="w-3.5 h-3.5 text-[#10B981]" />
                 <span>{lang === "uz" ? "Tahlil doskasini ochish" : "Open analysis board"}</span>
               </button>
             </div>
@@ -349,6 +618,8 @@ export function CoachDNAView({
 
         {tab === "dna" ? (
           <div className="space-y-4">
+            {batchScannerCard}
+
             <div className="rounded-xl border border-[#232B38] border-l-4 border-l-[#10B981] bg-[#12161E] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
