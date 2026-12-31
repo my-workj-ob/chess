@@ -554,7 +554,7 @@ export function PlayArena({
   if (!roomState) {
     return (
       <div className="flex-1 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] gap-4 items-start">
+      <div className="w-full max-w-[1160px] px-2.5 md:px-0 py-3 sm:py-4 grid grid-cols-1 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] gap-4 items-start">
       <div className="space-y-4">
         <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-4">
           <div className="flex items-start gap-3">
@@ -767,7 +767,7 @@ export function PlayArena({
   const unlimited = roomState.initialMs <= 0;
 
   return (
-    <div className="flex-1 min-h-0 overflow-hidden md:overflow-visible w-full px-2 md:px-0 py-2 sm:py-3 flex flex-col md:grid md:grid-cols-[minmax(0,560px)_minmax(280px,1fr)] gap-2 md:gap-4">
+    <div className="flex-1 min-h-0 overflow-hidden md:overflow-visible w-full max-w-[1160px] px-2 md:px-0 py-2 sm:py-3 flex flex-col md:grid md:grid-cols-[minmax(0,560px)_minmax(280px,1fr)] gap-2 md:gap-4">
       <div className="flex flex-col gap-2 min-h-0 flex-1 md:flex-none justify-center md:justify-start">
         {roomState.status === "waiting" && (
           <div className="rounded-lg border border-[#10B981]/35 bg-[#10B981]/10 px-2.5 py-2 flex items-center justify-between gap-2 shrink-0">

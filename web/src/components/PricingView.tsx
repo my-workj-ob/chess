@@ -149,7 +149,7 @@ export function PricingView({ lang }: PricingViewProps) {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
+      <div className="w-full max-w-[1240px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
           <div className="space-y-1.5">
             <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[#10B981]/30 bg-[#10B981]/10 text-[11px] font-semibold text-[#34D399]">

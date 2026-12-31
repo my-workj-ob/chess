@@ -74,7 +74,7 @@ export function GameOverviewScreen({
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#0B0E13]">
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-        <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
+        <div className="w-full max-w-[1120px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
           <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-3.5 sm:p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 rounded-full bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center shrink-0">

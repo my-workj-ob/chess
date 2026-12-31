@@ -75,7 +75,7 @@ export function ImportView({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
+      <div className="w-full max-w-[920px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
         <div className="space-y-1">
           <h1 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">
             {t.importModalTitle}

@@ -42,7 +42,7 @@ export function SettingsView({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
+      <div className="w-full max-w-[720px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="w-4 h-4 text-[#10B981]" />
           <h1 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">

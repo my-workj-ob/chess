@@ -683,7 +683,7 @@ export function CoachDNAView({
   if (!report || report.gamesAnalyzed === 0) {
     return (
       <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4">
+      <div className="w-full max-w-[920px] px-2.5 md:px-0 py-3 sm:py-4">
           <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-5 sm:p-6 space-y-5">
             <div className="flex items-start gap-3.5">
               <div className="w-11 h-11 rounded-lg bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
@@ -762,7 +762,7 @@ export function CoachDNAView({
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
+      <div className="w-full max-w-[1160px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2">

@@ -1272,7 +1272,7 @@ export function MiraChessWorkbench({
           }}
         />
       ) : (
-      <main className="flex-1 min-h-0 overflow-hidden md:overflow-visible w-full px-2 md:px-0 py-1.5 sm:py-3 flex flex-col md:block">
+      <main className="flex-1 min-h-0 overflow-hidden md:overflow-visible w-full max-w-[1240px] px-2 md:px-0 py-1.5 sm:py-3 flex flex-col md:block">
         <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,550px)_minmax(320px,1fr)] xl:grid-cols-[minmax(0,640px)_minmax(360px,1fr)] gap-2 md:gap-4 md:items-start">
           <div className="space-y-1.5 md:space-y-2 shrink-0">
             <div className="md:hidden">
