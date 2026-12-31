@@ -479,8 +479,8 @@ export function PlayArena({
         : t.unlimitedTime;
     const shareText =
       lang === "uz"
-        ? `ChessUz'da ${presetLabel} jonli shaxmat o'ynaymiz! Kod: ${roomCode}`
-        : `Play ${presetLabel} live chess with me on ChessUz! Code: ${roomCode}`;
+        ? `MiraChess'da ${presetLabel} jonli shaxmat o'ynaymiz! Kod: ${roomCode}`
+        : `Play ${presetLabel} live chess with me on MiraChess! Code: ${roomCode}`;
     shareViaTelegram(link, shareText);
   };
 

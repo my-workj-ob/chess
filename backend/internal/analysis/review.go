@@ -15,9 +15,25 @@ import (
 )
 
 type ReviewRequest struct {
-	PGN     string `json:"pgn"`
-	Depth   int    `json:"depth,omitempty"`
-	MultiPV int    `json:"multiPv,omitempty"`
+	PGN            string `json:"pgn"`
+	Depth          int    `json:"depth,omitempty"`
+	MultiPV        int    `json:"multiPv,omitempty"`
+	GameID         string `json:"gameId,omitempty"`
+	NotifyTelegram bool   `json:"notifyTelegram,omitempty"`
+}
+
+type ReviewStreamEvent struct {
+	Type           string              `json:"type"`
+	Headers        map[string]string   `json:"headers,omitempty"`
+	StartFEN       string              `json:"startFen,omitempty"`
+	Opening        *chess.OpeningMatch `json:"opening,omitempty"`
+	TotalPlies     int                 `json:"totalPlies,omitempty"`
+	CompletedPlies int                 `json:"completedPlies,omitempty"`
+	Ply            *ReviewedPly        `json:"ply,omitempty"`
+	Moment         *CriticalMoment     `json:"moment,omitempty"`
+	White          *SideSummary        `json:"white,omitempty"`
+	Black          *SideSummary        `json:"black,omitempty"`
+	Review         *ReviewResponse     `json:"review,omitempty"`
 }
 
 type CategoryCounts struct {
@@ -87,6 +103,10 @@ type ReviewResponse struct {
 }
 
 func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewResponse, error) {
+	return s.ReviewGameStream(ctx, req, nil)
+}
+
+func (s *Service) ReviewGameStream(ctx context.Context, req ReviewRequest, onEvent func(ReviewStreamEvent)) (*ReviewResponse, error) {
 	select {
 	case s.reviewQueue <- struct{}{}:
 		defer func() { <-s.reviewQueue }()
@@ -203,6 +223,7 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 	}
 
 	frames := make([]Frame, len(specs))
+	ready := make([]bool, len(specs))
 	poolSize, _, _ := s.PoolStats()
 	activeReviews := len(s.reviewSem)
 	if activeReviews < 1 {
@@ -216,60 +237,19 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 		concurrency = 4
 	}
 
-	reviewCtx, cancelReview := context.WithCancel(ctx)
-	defer cancelReview()
-
-	gameKey := fmt.Sprintf("review-%d", started.UnixNano())
-	jobs := make(chan plySpec, len(specs))
-	for _, sp := range specs {
-		jobs <- sp
-	}
-	close(jobs)
-
-	var wg sync.WaitGroup
-	var firstErr error
-	var errMu sync.Mutex
-
-	for w := 0; w < concurrency; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for item := range jobs {
-				if reviewCtx.Err() != nil {
-					return
-				}
-				fr, analyzeErr := s.AnalyzeStream(reviewCtx, Request{
-					FEN:         item.fen,
-					StartFEN:    parsed.StartFEN,
-					GameKey:     gameKey,
-					Depth:       depth,
-					MultiPV:     multiPV,
-					MoveTimeMs:  int(s.cfg.ReviewMoveTime.Milliseconds()),
-					SkipMoveCls: true,
-					SkipL2Read:  true,
-				}, nil)
-				if analyzeErr != nil {
-					errMu.Lock()
-					if firstErr == nil {
-						firstErr = analyzeErr
-						cancelReview()
-					}
-					errMu.Unlock()
-					return
-				}
-				frames[item.idx] = fr
-			}
-		}()
-	}
-	wg.Wait()
-
-	if firstErr != nil {
-		return nil, firstErr
-	}
-
 	bookDepth := 0
 	if parsed.Opening != nil {
 		bookDepth = parsed.Opening.PlyDepth
+	}
+
+	if onEvent != nil {
+		onEvent(ReviewStreamEvent{
+			Type:       "start",
+			Headers:    parsed.Headers,
+			StartFEN:   parsed.StartFEN,
+			Opening:    parsed.Opening,
+			TotalPlies: len(parsed.Moves),
+		})
 	}
 
 	reviewedPlies := make([]ReviewedPly, 0, len(parsed.Moves))
@@ -278,8 +258,26 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 	var whiteCPLSum, blackCPLSum int
 	var whiteCPLCount, blackCPLCount int
 	var whiteCounts, blackCounts CategoryCounts
+	nextEmitIdx := 0
 
-	for i, mv := range parsed.Moves {
+	buildSideSummary := func(weighted, weightSum float64, cplSum, cplCount int, counts CategoryCounts) SideSummary {
+		acc := 100.0
+		if weightSum > 0 {
+			acc = math.Round((weighted/weightSum)*10.0) / 10.0
+		}
+		acpl := 0.0
+		if cplCount > 0 {
+			acpl = math.Round((float64(cplSum)/float64(cplCount))*10.0) / 10.0
+		}
+		return SideSummary{
+			Accuracy: acc,
+			ACPL:     acpl,
+			Counts:   counts,
+		}
+	}
+
+	classifyAndAppend := func(i int) (ReviewedPly, *CriticalMoment) {
+		mv := parsed.Moves[i]
 		beforeF := frames[i]
 		afterF := frames[i+1]
 		beforeSpec := specs[i]
@@ -329,7 +327,7 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 			}
 		}
 
-		reviewedPlies = append(reviewedPlies, ReviewedPly{
+		rp := ReviewedPly{
 			Ply:            mv.Ply,
 			MoveNum:        mv.MoveNum,
 			Side:           mv.Side,
@@ -349,11 +347,11 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 			Classification: cls,
 			Motifs:         cleanMotifs,
 			Explanation:    expl,
-		})
+		}
+		reviewedPlies = append(reviewedPlies, rp)
 
 		weight := positionWeight(cls.WinPercentBefore, cls.WinPercentLoss)
 		excludeFromAcc := cls.Category == CategoryBook || cls.Category == CategoryForced
-
 		if mv.Side == "w" {
 			incrementCounts(&whiteCounts, cls.Category)
 			if !excludeFromAcc {
@@ -371,47 +369,135 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 				blackCPLCount++
 			}
 		}
+
+		var moment *CriticalMoment
+		if (cls.Category == CategoryBlunder || cls.Category == CategoryMistake) && cls.WinPercentLoss >= 8.0 {
+			moment = &CriticalMoment{
+				Ply:        rp.Ply,
+				MoveNum:    rp.MoveNum,
+				Side:       rp.Side,
+				SAN:        rp.SAN,
+				Category:   cls.Category,
+				IsPositive: false,
+				SwingPct:   cls.WinPercentLoss,
+				BestMove:   rp.BestMoveSAN,
+				SummaryEN:  rp.Explanation.SummaryEN,
+				SummaryUZ:  rp.Explanation.SummaryUZ,
+			}
+		} else if cls.Category == CategoryBrilliant || cls.Category == CategoryGreat {
+			moment = &CriticalMoment{
+				Ply:        rp.Ply,
+				MoveNum:    rp.MoveNum,
+				Side:       rp.Side,
+				SAN:        rp.SAN,
+				Category:   cls.Category,
+				IsPositive: true,
+				SwingPct:   0,
+				BestMove:   rp.SAN,
+				SummaryEN:  rp.Explanation.SummaryEN,
+				SummaryUZ:  rp.Explanation.SummaryUZ,
+			}
+		}
+		return rp, moment
 	}
 
-	whiteAcc := 100.0
-	if whiteWeightSum > 0 {
-		whiteAcc = math.Round((whiteAccWeighted/whiteWeightSum)*10.0) / 10.0
+	reviewCtx, cancelReview := context.WithCancel(ctx)
+	defer cancelReview()
+
+	gameKey := fmt.Sprintf("review-%d", started.UnixNano())
+	jobs := make(chan plySpec, len(specs))
+	for _, sp := range specs {
+		jobs <- sp
 	}
-	blackAcc := 100.0
-	if blackWeightSum > 0 {
-		blackAcc = math.Round((blackAccWeighted/blackWeightSum)*10.0) / 10.0
+	close(jobs)
+
+	var wg sync.WaitGroup
+	var firstErr error
+	var errMu sync.Mutex
+	var emitMu sync.Mutex
+
+	for w := 0; w < concurrency; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if reviewCtx.Err() != nil {
+					return
+				}
+				fr, analyzeErr := s.AnalyzeStream(reviewCtx, Request{
+					FEN:         item.fen,
+					StartFEN:    parsed.StartFEN,
+					GameKey:     gameKey,
+					Depth:       depth,
+					MultiPV:     multiPV,
+					MoveTimeMs:  int(s.cfg.ReviewMoveTime.Milliseconds()),
+					SkipMoveCls: true,
+					SkipL2Read:  true,
+				}, nil)
+				if analyzeErr != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = analyzeErr
+						cancelReview()
+					}
+					errMu.Unlock()
+					return
+				}
+				emitMu.Lock()
+				frames[item.idx] = fr
+				ready[item.idx] = true
+				for nextEmitIdx < len(parsed.Moves) && ready[nextEmitIdx] && ready[nextEmitIdx+1] {
+					rp, moment := classifyAndAppend(nextEmitIdx)
+					nextEmitIdx++
+					if onEvent != nil {
+						wSum := buildSideSummary(whiteAccWeighted, whiteWeightSum, whiteCPLSum, whiteCPLCount, whiteCounts)
+						bSum := buildSideSummary(blackAccWeighted, blackWeightSum, blackCPLSum, blackCPLCount, blackCounts)
+						rpCopy := rp
+						onEvent(ReviewStreamEvent{
+							Type:           "ply",
+							CompletedPlies: nextEmitIdx,
+							TotalPlies:     len(parsed.Moves),
+							Ply:            &rpCopy,
+							Moment:         moment,
+							White:          &wSum,
+							Black:          &bSum,
+						})
+					}
+				}
+				emitMu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if firstErr != nil {
+		return nil, firstErr
 	}
 
-	whiteACPL := 0.0
-	if whiteCPLCount > 0 {
-		whiteACPL = math.Round((float64(whiteCPLSum)/float64(whiteCPLCount))*10.0) / 10.0
-	}
-	blackACPL := 0.0
-	if blackCPLCount > 0 {
-		blackACPL = math.Round((float64(blackCPLSum)/float64(blackCPLCount))*10.0) / 10.0
-	}
-
+	whiteSummary := buildSideSummary(whiteAccWeighted, whiteWeightSum, whiteCPLSum, whiteCPLCount, whiteCounts)
+	blackSummary := buildSideSummary(blackAccWeighted, blackWeightSum, blackCPLSum, blackCPLCount, blackCounts)
 	critical := extractCriticalMoments(reviewedPlies)
 
-	return &ReviewResponse{
-		Headers:  parsed.Headers,
-		StartFEN: parsed.StartFEN,
-		Opening:  parsed.Opening,
-		White: SideSummary{
-			Accuracy: whiteAcc,
-			ACPL:     whiteACPL,
-			Counts:   whiteCounts,
-		},
-		Black: SideSummary{
-			Accuracy: blackAcc,
-			ACPL:     blackACPL,
-			Counts:   blackCounts,
-		},
+	resp := &ReviewResponse{
+		Headers:         parsed.Headers,
+		StartFEN:        parsed.StartFEN,
+		Opening:         parsed.Opening,
+		White:           whiteSummary,
+		Black:           blackSummary,
 		Plies:           reviewedPlies,
 		CriticalMoments: critical,
 		TotalTimeMs:     time.Since(started).Milliseconds(),
 		Depth:           depth,
-	}, nil
+	}
+	if onEvent != nil {
+		onEvent(ReviewStreamEvent{
+			Type:           "complete",
+			CompletedPlies: len(parsed.Moves),
+			TotalPlies:     len(parsed.Moves),
+			Review:         resp,
+		})
+	}
+	return resp, nil
 }
 
 func positionWeight(winBefore, loss float64) float64 {

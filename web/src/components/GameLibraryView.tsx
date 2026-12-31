@@ -188,7 +188,7 @@ export function GameLibraryView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${(full.title || "chessuz-game").replace(/[^a-zA-Z0-9_-]+/g, "_")}.pgn`;
+      a.download = `${(full.title || "mirachess-game").replace(/[^a-zA-Z0-9_-]+/g, "_")}.pgn`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {}

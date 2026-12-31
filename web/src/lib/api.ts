@@ -10,6 +10,7 @@ import type {
   LobbyRoomEntry,
   MetricsSnapshot,
   ReviewResponse,
+  ReviewStreamEvent,
 } from "./types";
 import { getStoredSessionToken } from "./libraryApi";
 
@@ -97,6 +98,86 @@ export async function requestFullReview(payload: {
     throw new Error(body.error || `Game review failed: ${res.status}`);
   }
   return res.json();
+}
+
+export async function streamFullReview(
+  payload: {
+    pgn: string;
+    depth?: number;
+    multiPv?: number;
+    gameId?: string;
+    notifyTelegram?: boolean;
+  },
+  onEvent: (event: ReviewStreamEvent) => void,
+  signal?: AbortSignal
+): Promise<ReviewResponse> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = getStoredSessionToken();
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(`${getApiBase()}/api/v1/review/stream`, {
+    method: "POST",
+    headers,
+    credentials: "include",
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Game review failed: ${res.status}`);
+  }
+  if (!res.body) {
+    const fallback = await requestFullReview(payload);
+    onEvent({ type: "complete", review: fallback, completedPlies: fallback.plies.length, totalPlies: fallback.plies.length });
+    return fallback;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finalReview: ReviewResponse | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    let newlineIdx = buffer.indexOf("\n");
+    while (newlineIdx !== -1) {
+      const line = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
+      if (line) {
+        const parsed = JSON.parse(line) as ReviewStreamEvent;
+        onEvent(parsed);
+        if (parsed.type === "error") {
+          throw new Error(parsed.error || "Game review failed");
+        }
+        if (parsed.type === "complete" && parsed.review) {
+          finalReview = parsed.review;
+        }
+      }
+      newlineIdx = buffer.indexOf("\n");
+    }
+  }
+
+  const tail = buffer.trim();
+  if (tail) {
+    const parsed = JSON.parse(tail) as ReviewStreamEvent;
+    onEvent(parsed);
+    if (parsed.type === "error") {
+      throw new Error(parsed.error || "Game review failed");
+    }
+    if (parsed.type === "complete" && parsed.review) {
+      finalReview = parsed.review;
+    }
+  }
+
+  if (!finalReview) {
+    throw new Error("Review stream ended before completion");
+  }
+  return finalReview;
 }
 
 export async function fetchExternalGamesPage(

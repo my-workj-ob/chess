@@ -231,3 +231,68 @@ func TestGuest10MinuteExpirationExitAndConversion(t *testing.T) {
 		t.Fatal("expected invalid/unconfigured turnstile verification to be rejected")
 	}
 }
+
+func TestReviewStreamEmitsProgressiveEventsAndCompletes(t *testing.T) {
+	cfg := config.Load()
+	cfg.AppEnv = "production"
+	cfg.AdminEnabled = false
+	cfg.ReviewDepth = 8
+	cfg.ReviewMultiPV = 1
+	cfg.ReviewMoveTime = 200 * time.Millisecond
+	cfg.MaxReviewPlies = 80
+	cfg.ReviewQueueTimeout = 5 * time.Second
+	cfg.RateLimitPerMinute = 500
+	cfg.MaxBodyBytes = 256 * 1024
+
+	collector := metrics.NewCollector()
+	svc := analysis.NewService(cfg, &mockEngine{}, analysis.NewCache(64, time.Minute), nil, collector)
+	defer svc.Close()
+	srv := api.NewServer(cfg, svc, collector)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	metricsResp, err := http.Get(ts.URL + "/api/v1/metrics")
+	if err != nil {
+		t.Fatalf("metrics request failed: %v", err)
+	}
+	metricsResp.Body.Close()
+	if metricsResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected /api/v1/metrics to return 404 in production, got %d", metricsResp.StatusCode)
+	}
+
+	resp, err := http.Post(ts.URL+"/api/v1/review/stream", "application/json", strings.NewReader(`{"pgn":"1. e4 e5 2. Nf3 Nc6"}`))
+	if err != nil {
+		t.Fatalf("review stream failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from review stream, got %d", resp.StatusCode)
+	}
+
+	dec := json.NewDecoder(resp.Body)
+	seenStart := false
+	plyCount := 0
+	seenComplete := false
+	for dec.More() {
+		var ev analysis.ReviewStreamEvent
+		if dErr := dec.Decode(&ev); dErr != nil {
+			t.Fatalf("decode stream event: %v", dErr)
+		}
+		switch ev.Type {
+		case "start":
+			seenStart = true
+		case "ply":
+			plyCount++
+		case "complete":
+			seenComplete = true
+			if ev.Review == nil || len(ev.Review.Plies) != 4 {
+				t.Fatalf("expected 4 reviewed plies in complete event")
+			}
+		}
+	}
+	if !seenStart || plyCount != 4 || !seenComplete {
+		t.Fatalf("expected start + 4 ply + complete events, got start=%v plies=%d complete=%v", seenStart, plyCount, seenComplete)
+	}
+}

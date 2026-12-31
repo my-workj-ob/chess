@@ -348,8 +348,8 @@ export function exportTreeToPGN(
   fallbackResult = "*"
 ): string {
   const mergedHeaders: Record<string, string> = {
-    Event: headers.Event || "ChessUz Study",
-    Site: headers.Site || "ChessUz",
+    Event: headers.Event || "MiraChess Study",
+    Site: headers.Site || "MiraChess",
     Date: headers.Date || new Date().toISOString().slice(0, 10).replace(/-/g, "."),
     White: headers.White || "White",
     Black: headers.Black || "Black",

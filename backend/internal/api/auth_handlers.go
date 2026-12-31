@@ -73,6 +73,10 @@ func (s *Server) requireUser(w http.ResponseWriter, r *http.Request) (*storage.U
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expiresAtMs int64) {
 	isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	sameSite := http.SameSiteLaxMode
+	if isSecure && r.Header.Get("Origin") != "" {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
@@ -80,12 +84,16 @@ func (s *Server) setSessionCookie(w http.ResponseWriter, r *http.Request, token 
 		Expires:  time.UnixMilli(expiresAtMs),
 		HttpOnly: true,
 		Secure:   isSecure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 
 func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 	isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	sameSite := http.SameSiteLaxMode
+	if isSecure && r.Header.Get("Origin") != "" {
+		sameSite = http.SameSiteNoneMode
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
@@ -93,7 +101,7 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   isSecure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: sameSite,
 	})
 }
 
@@ -151,6 +159,10 @@ func (s *Server) handleAuthGuest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
+	if s.authLimiter != nil && !s.authLimiter.Allow(s.limiter.ExtractClientIP(r)) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many authentication attempts"})
+		return
+	}
 	if s.store == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
 		return
@@ -197,6 +209,10 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.authLimiter != nil && !s.authLimiter.Allow(s.limiter.ExtractClientIP(r)) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many authentication attempts"})
+		return
+	}
 	if s.store == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
 		return

@@ -193,6 +193,33 @@ export interface ReviewResponse {
   depth: number;
 }
 
+export interface ReviewStreamEvent {
+  type: "start" | "ply" | "complete" | "error";
+  headers?: Record<string, string>;
+  startFen?: string;
+  opening?: OpeningMatch;
+  totalPlies?: number;
+  completedPlies?: number;
+  ply?: ReviewedPly;
+  moment?: CriticalMoment;
+  white?: SideSummary;
+  black?: SideSummary;
+  review?: ReviewResponse;
+  error?: string;
+}
+
+export interface LiveReviewProgress {
+  totalPlies: number;
+  completedPlies: number;
+  startFen: string;
+  opening?: OpeningMatch;
+  plies: ReviewedPly[];
+  moments: CriticalMoment[];
+  white: SideSummary | null;
+  black: SideSummary | null;
+  latestPly: ReviewedPly | null;
+}
+
 export interface ImportedGame {
   id: string;
   source: string;

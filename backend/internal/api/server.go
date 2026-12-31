@@ -31,13 +31,15 @@ type Server struct {
 	store          *storage.Store
 	rooms          *game.Manager
 	metrics        *metrics.Collector
-	limiter        *RateLimiter
-	adminLimiter   *RateLimiter
-	turnstile      *security.TurnstileVerifier
-	importer       *ExternalImporter
-	mux            *http.ServeMux
-	frontendProxy  *httputil.ReverseProxy
-	telegramStatus func() string
+	limiter          *RateLimiter
+	authLimiter      *RateLimiter
+	adminLimiter     *RateLimiter
+	turnstile        *security.TurnstileVerifier
+	importer         *ExternalImporter
+	mux              *http.ServeMux
+	frontendProxy    *httputil.ReverseProxy
+	telegramStatus   func() string
+	telegramNotifier func(ctx context.Context, chatID int64, whiteName, blackName string, whiteAcc, blackAcc float64, blunders, brilliants int, gameID string)
 	cleanupStop    chan struct{}
 	cleanupOnce    sync.Once
 	wsMu           sync.Mutex
@@ -88,6 +90,7 @@ func NewServer(cfg config.Config, service *analysis.Service, collector *metrics.
 		rooms:         game.NewManager(),
 		metrics:       collector,
 		limiter:       NewRateLimiter(cfg.RateLimitPerMinute, cfg.RateLimitMaxBuckets, cfg.TrustedProxies),
+		authLimiter:   NewRateLimiter(20, 2000, cfg.TrustedProxies),
 		adminLimiter:  NewRateLimiter(60, 1000, cfg.TrustedProxies),
 		turnstile:     security.NewTurnstileVerifier(cfg.TurnstileSecret),
 		importer:      NewExternalImporter(),
@@ -144,6 +147,10 @@ func (s *Server) SetTelegramStatusProvider(fn func() string) {
 	s.telegramStatus = fn
 }
 
+func (s *Server) SetTelegramReviewNotifier(fn func(ctx context.Context, chatID int64, whiteName, blackName string, whiteAcc, blackAcc float64, blunders, brilliants int, gameID string)) {
+	s.telegramNotifier = fn
+}
+
 func (s *Server) Importer() *ExternalImporter {
 	return s.importer
 }
@@ -154,9 +161,12 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
-	s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
+	if s.cfg.AppEnv == "development" || s.cfg.AppEnv == "management" {
+		s.mux.HandleFunc("GET /api/v1/metrics", s.handleMetrics)
+	}
 	s.mux.HandleFunc("POST /api/v1/analyze", s.handleAnalyze)
 	s.mux.HandleFunc("POST /api/v1/review", s.handleReview)
+	s.mux.HandleFunc("POST /api/v1/review/stream", s.handleReviewStream)
 	s.mux.HandleFunc("POST /api/v1/telegram/auth", s.handleTelegramAuth)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
 	s.mux.HandleFunc("POST /api/v1/auth/guest", s.handleAuthGuest)
@@ -212,7 +222,7 @@ func (s *Server) registerRoutes() {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
-				"service":      "ChessUz API",
+				"service":      "MiraChess API",
 				"status":       "ok",
 				"serverTimeMs": time.Now().UnixMilli(),
 			})
@@ -376,7 +386,12 @@ func (s *Server) handleTelegramAuth(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.store != nil && tgUser != nil && tgUser.ID > 0 {
 		display := strings.TrimSpace(tgUser.FirstName + " " + tgUser.LastName)
-		if sess, sErr := s.store.UpsertTelegramSession(r.Context(), tgUser.ID, display, tgUser.Username); sErr == nil {
+		sess, sErr := s.store.UpsertTelegramSession(r.Context(), tgUser.ID, display, tgUser.Username)
+		if errors.Is(sErr, storage.ErrForbidden) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account is restricted or banned"})
+			return
+		}
+		if sErr == nil {
 			s.setSessionCookie(w, r, sess.Token, sess.ExpiresAt)
 			resp["token"] = sess.Token
 			resp["account"] = sess.User
@@ -443,6 +458,119 @@ func (s *Server) handleReview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, review)
+}
+
+func (s *Server) handleReviewStream(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(5 * time.Second))
+
+	r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
+	var req analysis.ReviewRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON request body"})
+		return
+	}
+
+	user, _ := s.resolveRequestUser(r)
+	var telegramChatID int64
+	if req.NotifyTelegram && user != nil && user.AuthProvider == "telegram" && user.ExternalID != "" {
+		if cid, parseErr := strconv.ParseInt(user.ExternalID, 10, 64); parseErr == nil && cid > 0 {
+			telegramChatID = cid
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	baseCtx := r.Context()
+	if telegramChatID > 0 {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(baseCtx, 120*time.Second)
+	defer cancel()
+
+	var writeMu sync.Mutex
+	clientDisconnected := false
+	writeEvent := func(ev any) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if clientDisconnected {
+			return
+		}
+		if r.Context().Err() != nil {
+			clientDisconnected = true
+			return
+		}
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		if _, err := w.Write(append(raw, '\n')); err != nil {
+			clientDisconnected = true
+			return
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+
+	review, err := s.service.ReviewGameStream(ctx, req, func(ev analysis.ReviewStreamEvent) {
+		writeEvent(ev)
+	})
+	if err != nil {
+		_, clientMsg := classifyClientError(err)
+		writeEvent(map[string]any{"type": "error", "error": clientMsg})
+		return
+	}
+
+	if review != nil && user != nil && s.store != nil && strings.TrimSpace(req.GameID) != "" {
+		if reviewJSON, mErr := json.Marshal(review); mErr == nil {
+			ident := s.service.Identity()
+			wAcc := review.White.Accuracy
+			bAcc := review.Black.Accuracy
+			saveCtx, saveCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = s.store.SaveGameAnalysis(saveCtx, storage.SaveAnalysisInput{
+				GameID:        strings.TrimSpace(req.GameID),
+				OwnerID:       user.ID,
+				EngineName:    ident.Name,
+				EngineVersion: ident.Name,
+				ConfigHash:    ident.ConfigHash,
+				TargetDepth:   review.Depth,
+				Status:        "complete",
+				AnalyzedPlies: len(review.Plies),
+				TotalPlies:    len(review.Plies),
+				WhiteAccuracy: &wAcc,
+				BlackAccuracy: &bAcc,
+				ReviewJSON:    reviewJSON,
+			})
+			saveCancel()
+		}
+	}
+
+	if review != nil && telegramChatID > 0 && s.telegramNotifier != nil {
+		notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer notifyCancel()
+		blunders := review.White.Counts.Blunder + review.Black.Counts.Blunder
+		brilliants := review.White.Counts.Brilliant + review.Black.Counts.Brilliant
+		s.telegramNotifier(
+			notifyCtx,
+			telegramChatID,
+			review.Headers["White"],
+			review.Headers["Black"],
+			review.White.Accuracy,
+			review.Black.Accuracy,
+			blunders,
+			brilliants,
+			strings.TrimSpace(req.GameID),
+		)
+	}
 }
 
 func (s *Server) handleImportLichess(w http.ResponseWriter, r *http.Request) {

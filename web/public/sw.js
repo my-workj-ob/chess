@@ -1,4 +1,4 @@
-const CACHE_NAME = "chessuz-shell-v6";
+const CACHE_NAME = "mirachess-shell-v7";
 const PRECACHE_URLS = ["/", "/manifest.json", "/icons/icon.svg"];
 const MAX_CACHE_ENTRIES = 60;
 

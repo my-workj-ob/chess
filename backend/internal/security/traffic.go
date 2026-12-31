@@ -113,7 +113,7 @@ func detectOS(lowerUA string) string {
 }
 
 func isMonitoringUA(lowerUA string) bool {
-	markers := []string{"uptimerobot", "chessuz-keepalive", "render-health", "pingdom", "statuscake", "betterstack"}
+	markers := []string{"uptimerobot", "mirachess-keepalive", "chessuz-keepalive", "render-health", "pingdom", "statuscake", "betterstack"}
 	for _, m := range markers {
 		if strings.Contains(lowerUA, m) {
 			return true

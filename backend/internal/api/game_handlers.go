@@ -93,7 +93,7 @@ func (s *Server) handleLobbyWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true,
+		OriginPatterns: s.allowedOriginPatterns(r.Host),
 	})
 	if err != nil {
 		return
@@ -203,7 +203,7 @@ func (s *Server) handleGameWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true,
+		OriginPatterns: s.allowedOriginPatterns(r.Host),
 	})
 	if err != nil {
 		return

@@ -1075,8 +1075,8 @@ func (r *Room) buildPGNLocked() string {
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "[Event \"ChessUz Live\"]\n")
-	fmt.Fprintf(&b, "[Site \"ChessUz\"]\n")
+	fmt.Fprintf(&b, "[Event \"MiraChess Live\"]\n")
+	fmt.Fprintf(&b, "[Site \"MiraChess\"]\n")
 	fmt.Fprintf(&b, "[Date \"%s\"]\n", r.createdAt.UTC().Format("2006.01.02"))
 	fmt.Fprintf(&b, "[White \"%s\"]\n", strings.ReplaceAll(whiteName, "\"", ""))
 	fmt.Fprintf(&b, "[Black \"%s\"]\n", strings.ReplaceAll(blackName, "\"", ""))

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	importerUserAgent    = "ChessUz-Analysis/1.0 (https://mirachess.online)"
+	importerUserAgent    = "MiraChess-Analysis/1.0 (https://mirachess.online)"
 	maxExternalBodyBytes = 16 << 20
 )
 

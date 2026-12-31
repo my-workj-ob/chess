@@ -1,6 +1,6 @@
 {
-  "name": "ChessUz — Professional Chess Analysis",
-  "short_name": "ChessUz",
+  "name": "MiraChess — Professional Chess Analysis",
+  "short_name": "MiraChess",
   "description": "High-precision, real-time Stockfish 19 chess analysis platform.",
   "start_url": "/",
   "display": "standalone",

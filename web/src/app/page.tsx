@@ -53,7 +53,7 @@ import {
   saveActiveLocalDraft,
   useGameSync,
 } from "@/hooks/useGameSync";
-import { fetchHealth, requestFullReview } from "@/lib/api";
+import { fetchHealth, streamFullReview } from "@/lib/api";
 import { isSoundEnabled, setSoundEnabled } from "@/lib/chessSounds";
 import {
   deleteGuestGame,
@@ -63,12 +63,12 @@ import {
 } from "@/lib/guestAnalyticsApi";
 import { DICTIONARY } from "@/lib/i18n";
 import {
-  requestPersistedReview,
+  fetchLibraryGame,
   saveGameAnalysisToLibrary,
   type SavedGameRecord,
   type SaveGamePayload,
 } from "@/lib/libraryApi";
-import type { HealthResponse, Language, ReviewResponse } from "@/lib/types";
+import type { HealthResponse, Language, LiveReviewProgress, ReviewResponse } from "@/lib/types";
 
 export default function AnalysisWorkbenchPage() {
   const [mode, setMode] = useState<"analyze" | "play" | "library">("play");
@@ -87,6 +87,9 @@ export default function AnalysisWorkbenchPage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [review, setReview] = useState<ReviewResponse | null>(null);
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [liveReviewProgress, setLiveReviewProgress] = useState<LiveReviewProgress | null>(null);
+  const [reviewInBackground, setReviewInBackground] = useState(false);
+  const [notifyTelegram, setNotifyTelegram] = useState(true);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"fen" | "pgn" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -198,6 +201,15 @@ export default function AnalysisWorkbenchPage() {
     }
     restoredUserRef.current = uid;
     const params = new URLSearchParams(window.location.search);
+    const savedParam = params.get("saved");
+    if (savedParam) {
+      void fetchLibraryGame(savedParam)
+        .then((rec) => {
+          handleOpenSavedGame(rec);
+        })
+        .catch(() => {});
+      return;
+    }
     if (params.get("fen") || params.get("game")) {
       return;
     }
@@ -505,6 +517,115 @@ export default function AnalysisWorkbenchPage() {
     [game, sync]
   );
 
+  const runStreamingReview = useCallback(
+    async (
+      pgn: string,
+      opts?: {
+        targetGameId?: string | null;
+        autoSaveNewKey?: string;
+        autoSaveIdem?: string;
+        autoSaveSource?: string;
+      }
+    ) => {
+      setReviewLoading(true);
+      setReviewError(null);
+      setReviewInBackground(false);
+      setLiveReviewProgress({
+        totalPlies: 0,
+        completedPlies: 0,
+        startFen: game.startFen,
+        plies: [],
+        moments: [],
+        white: null,
+        black: null,
+        latestPly: null,
+      });
+
+      const isTelegramUser = sync.user?.authProvider === "telegram";
+      try {
+        const res = await streamFullReview(
+          {
+            pgn,
+            gameId: opts?.targetGameId || undefined,
+            notifyTelegram: isTelegramUser && notifyTelegram,
+          },
+          (ev) => {
+            if (ev.type === "start") {
+              setLiveReviewProgress({
+                totalPlies: ev.totalPlies ?? 0,
+                completedPlies: 0,
+                startFen: ev.startFen || game.startFen,
+                opening: ev.opening,
+                plies: [],
+                moments: [],
+                white: null,
+                black: null,
+                latestPly: null,
+              });
+            } else if (ev.type === "ply" && ev.ply) {
+              const newPly = ev.ply;
+              const newMoment = ev.moment;
+              setLiveReviewProgress((prev) => {
+                const base = prev ?? {
+                  totalPlies: ev.totalPlies ?? 0,
+                  completedPlies: 0,
+                  startFen: game.startFen,
+                  plies: [],
+                  moments: [],
+                  white: null,
+                  black: null,
+                  latestPly: null,
+                };
+                return {
+                  ...base,
+                  totalPlies: ev.totalPlies ?? base.totalPlies,
+                  completedPlies: ev.completedPlies ?? base.completedPlies + 1,
+                  plies: [...base.plies, newPly],
+                  moments: newMoment ? [...base.moments, newMoment] : base.moments,
+                  white: ev.white ?? base.white,
+                  black: ev.black ?? base.black,
+                  latestPly: newPly,
+                };
+              });
+            }
+          }
+        );
+
+        setReview(res);
+        setRightTab("review");
+        game.goToPly(0);
+
+        if (opts?.targetGameId) {
+          await saveGameAnalysisToLibrary(opts.targetGameId, res, res.plies.length).catch(() => {});
+        } else if (opts?.autoSaveNewKey && sync.user?.id) {
+          const payload = buildSavePayload({
+            id: undefined,
+            expectedVersion: undefined,
+            idempotencyKey: opts.autoSaveIdem,
+            source: opts.autoSaveSource,
+            status: "completed",
+            allowDuplicate: true,
+          });
+          const saved = await sync.saveImmediately(opts.autoSaveNewKey, payload);
+          if (saved) {
+            setSavedGameId(saved.id);
+            setSavedVersion(saved.version);
+            await saveGameAnalysisToLibrary(saved.id, res, res.plies.length).catch(() => {});
+          }
+        }
+      } catch {
+        setReviewError(
+          lang === "uz"
+            ? "Tahlil vaqtincha yakunlanmadi. Qayta urinib ko'ring."
+            : "Review could not finish right now. Please try again."
+        );
+      } finally {
+        setReviewLoading(false);
+      }
+    },
+    [game, sync, notifyTelegram, buildSavePayload, lang]
+  );
+
   const handleAnalyzeFinishedGame = useCallback(
     async (
       pgn: string,
@@ -530,39 +651,13 @@ export default function AnalysisWorkbenchPage() {
         setReviewStage("moves");
         return;
       }
-      setReviewLoading(true);
-      try {
-        const res = await requestFullReview({ pgn });
-        setReview(res);
-        setRightTab("review");
-        game.goToPly(0);
-        if (sync.user?.id) {
-          const payload = buildSavePayload({
-            id: undefined,
-            expectedVersion: undefined,
-            idempotencyKey: newIdem,
-            source: effectiveSource,
-            status: "completed",
-            allowDuplicate: true,
-          });
-          const saved = await sync.saveImmediately(newKey, payload);
-          if (saved) {
-            setSavedGameId(saved.id);
-            setSavedVersion(saved.version);
-            await saveGameAnalysisToLibrary(saved.id, res, res.plies.length).catch(() => {});
-          }
-        }
-      } catch {
-        setReviewError(
-          lang === "uz"
-            ? "Tahlil vaqtincha yakunlanmadi. Qayta urinib ko'ring."
-            : "Review could not finish right now. Please try again."
-        );
-      } finally {
-        setReviewLoading(false);
-      }
+      await runStreamingReview(pgn, {
+        autoSaveNewKey: newKey,
+        autoSaveIdem: newIdem,
+        autoSaveSource: effectiveSource,
+      });
     },
-    [game, sync, buildSavePayload, lang]
+    [game, runStreamingReview]
   );
 
   const handleFullReview = useCallback(
@@ -574,42 +669,19 @@ export default function AnalysisWorkbenchPage() {
       if (meta) {
         setOverviewMeta(meta);
       }
-      setReviewLoading(true);
-      setReviewError(null);
-      try {
-        const pgn = game.exportPgn();
-        let targetGameId = savedGameId;
-        if (!targetGameId && sync.user?.id) {
-          const saved = await sync.saveImmediately(localDraftKey, buildSavePayload({ allowDuplicate: true }));
-          if (saved) {
-            targetGameId = saved.id;
-            setSavedGameId(saved.id);
-            setSavedVersion(saved.version);
-          }
+      const pgn = game.exportPgn();
+      let targetGameId = savedGameId;
+      if (!targetGameId && sync.user?.id) {
+        const saved = await sync.saveImmediately(localDraftKey, buildSavePayload({ allowDuplicate: true }));
+        if (saved) {
+          targetGameId = saved.id;
+          setSavedGameId(saved.id);
+          setSavedVersion(saved.version);
         }
-
-        if (targetGameId) {
-          const persisted = await requestPersistedReview(targetGameId, pgn);
-          setReview(persisted.review);
-          setRightTab("review");
-          game.goToPly(0);
-        } else {
-          const res = await requestFullReview({ pgn });
-          setReview(res);
-          setRightTab("review");
-          game.goToPly(0);
-        }
-      } catch {
-        setReviewError(
-          lang === "uz"
-            ? "Tahlil vaqtincha yakunlanmadi. Qayta urinib ko'ring."
-            : "Review could not finish right now. Please try again."
-        );
-      } finally {
-        setReviewLoading(false);
       }
+      await runStreamingReview(pgn, { targetGameId });
     },
-    [game, savedGameId, sync, localDraftKey, buildSavePayload, lang]
+    [game, savedGameId, sync, localDraftKey, buildSavePayload, runStreamingReview]
   );
 
   const handleClearBoard = useCallback(() => {
@@ -745,7 +817,7 @@ export default function AnalysisWorkbenchPage() {
 
             <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
-              <span className="font-semibold text-sm tracking-tight text-[#F8FAFC]">ChessUz</span>
+              <span className="font-semibold text-sm tracking-tight text-[#F8FAFC]">MiraChess</span>
             </div>
 
             <div className="inline-flex items-center p-0.5 rounded-md border border-[#232B38] bg-[#0B0E13] shrink-0">
@@ -1020,8 +1092,16 @@ export default function AnalysisWorkbenchPage() {
         <GameOverviewScreen
           lang={lang}
           loading={reviewLoading}
+          liveProgress={liveReviewProgress}
           error={reviewError}
           review={review}
+          canNotifyTelegram={sync.user?.authProvider === "telegram"}
+          notifyTelegram={notifyTelegram}
+          onToggleNotifyTelegram={() => setNotifyTelegram((v) => !v)}
+          onRunInBackground={() => {
+            setReviewInBackground(true);
+            setReviewStage("moves");
+          }}
           headline={
             overviewMeta?.headline ||
             (lang === "uz" ? "Umumiy baholar" : "Game Summary")
@@ -1554,6 +1634,42 @@ export default function AnalysisWorkbenchPage() {
           game.resetBoard();
         }}
       />
+
+      {reviewInBackground && (reviewLoading || review) && (
+        <div className="fixed bottom-4 right-4 z-40">
+          <button
+            type="button"
+            onClick={() => {
+              setReviewInBackground(false);
+              setMode("analyze");
+              setReviewStage("summary");
+            }}
+            className={`h-10 px-3.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-2 shadow-lg cursor-pointer transition-colors ${
+              reviewLoading
+                ? "border-[#2A3548] bg-[#12161E] hover:bg-[#1A212E] text-[#F1F5F9]"
+                : "border-[#10B981]/50 bg-[#10B981] hover:bg-[#059669] text-[#052E16]"
+            }`}
+          >
+            {reviewLoading ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 text-[#10B981] animate-spin" />
+                <span className="font-mono">
+                  {liveReviewProgress && liveReviewProgress.totalPlies > 0
+                    ? `${lang === "uz" ? "Tahlil" : "Review"}: ${liveReviewProgress.completedPlies}/${liveReviewProgress.totalPlies}`
+                    : lang === "uz"
+                      ? "Tahlil ketmoqda..."
+                      : "Reviewing..."}
+                </span>
+              </>
+            ) : (
+              <>
+                <Check className="w-3.5 h-3.5" />
+                <span>{lang === "uz" ? "Tahlil tayyor — Ko'rish" : "Review Ready — Open"}</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
 
       <TelemetryDrawer
         open={telemetryOpen}

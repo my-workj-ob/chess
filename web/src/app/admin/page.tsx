@@ -257,7 +257,7 @@ export default function AdminDashboardPage() {
               <Shield className="w-5 h-5 text-[#A3E635]" />
             </div>
             <div>
-              <h1 className="text-base font-semibold text-[#F4F5F7]">ChessUz Admin</h1>
+              <h1 className="text-base font-semibold text-[#F4F5F7]">MiraChess Admin</h1>
               <p className="text-xs text-[#8F94A2]">Boshqaruv paneliga kirish</p>
             </div>
           </div>
@@ -298,7 +298,7 @@ export default function AdminDashboardPage() {
             className="inline-flex items-center gap-1.5 text-xs text-[#8F94A2] hover:text-[#F4F5F7]"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>ChessUz platformasiga qaytish</span>
+            <span>MiraChess platformasiga qaytish</span>
           </Link>
         </div>
       </div>
@@ -326,9 +326,9 @@ export default function AdminDashboardPage() {
           <Link
             href="/"
             className="w-9 h-9 rounded-lg bg-[#A3E635]/15 border border-[#A3E635]/35 flex items-center justify-center text-[#A3E635] font-bold text-sm"
-            title="ChessUz"
+            title="MiraChess"
           >
-            C
+            M
           </Link>
           <nav className="flex flex-col items-center gap-2">
             {navItems.map((item) => {
@@ -367,7 +367,7 @@ export default function AdminDashboardPage() {
         <header className="h-14 border-b border-[#22242A] bg-[#141519]/90 px-4 sm:px-7 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-4 min-w-0">
             <span className="text-sm font-semibold text-[#F4F5F7] tracking-tight whitespace-nowrap">
-              ChessUz platform
+              MiraChess platform
             </span>
             <nav className="hidden lg:flex items-center gap-5 text-xs">
               {navItems.map((item) => (

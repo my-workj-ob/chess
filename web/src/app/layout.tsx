@@ -17,7 +17,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "ChessUz — Professional Chess Analysis Platform",
+  title: "MiraChess — Professional Chess Analysis Platform",
   description:
     "High-precision Stockfish 19 chess analysis workbench with real-time streaming, tactical motifs, and Syzygy tablebase integration.",
   manifest: "/manifest.json",

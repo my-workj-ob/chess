@@ -57,7 +57,7 @@ export function OnboardingView({ lang, onContinue, onToggleLang }: OnboardingVie
       <div className="max-w-[920px] w-full mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
-          <span className="text-sm font-semibold text-[#F8FAFC] tracking-tight">ChessUz</span>
+          <span className="text-sm font-semibold text-[#F8FAFC] tracking-tight">MiraChess</span>
         </div>
         <button
           type="button"

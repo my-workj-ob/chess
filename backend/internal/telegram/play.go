@@ -53,7 +53,7 @@ func (b *Bot) handlePlayCommand(ctx context.Context, chatID int64, arg string) {
 			shareURL := fmt.Sprintf(
 				"https://t.me/share/url?url=%s&text=%s",
 				url.QueryEscape(botLink),
-				url.QueryEscape(fmt.Sprintf("ChessUz'da %s shaxmat o'ynaymiz! Kod: %s", label, created.Code)),
+				url.QueryEscape(fmt.Sprintf("MiraChess'da %s shaxmat o'ynaymiz! Kod: %s", label, created.Code)),
 			)
 			rows = append(rows, []inlineKeyboardButton{
 				{Text: "Do'stga Telegramda yuborish", URL: shareURL},

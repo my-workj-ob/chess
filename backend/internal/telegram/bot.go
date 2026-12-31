@@ -168,7 +168,7 @@ func (b *Bot) configureMenuButton(ctx context.Context) error {
 	payload := map[string]any{
 		"menu_button": map[string]any{
 			"type": "web_app",
-			"text": "ChessUz",
+			"text": "MiraChess",
 			"web_app": map[string]string{
 				"url": b.cfg.WebAppURL,
 			},
@@ -237,9 +237,9 @@ func (b *Bot) Start(ctx context.Context) {
 func (b *Bot) registerCommands(ctx context.Context) error {
 	payload := map[string]any{
 		"commands": []map[string]string{
-			{"command": "start", "description": "Boshlash va ChessUz PWA doskasini ochish"},
+			{"command": "start", "description": "Boshlash va MiraChess PWA doskasini ochish"},
 			{"command": "play", "description": "Do'st bilan jonli o'yin xonasi yaratish"},
-			{"command": "app", "description": "ChessUz interaktiv shaxmat ilovasini ochish"},
+			{"command": "app", "description": "MiraChess interaktiv shaxmat ilovasini ochish"},
 			{"command": "analyze", "description": "FEN pozitsiyani Stockfish 19 da tahlil qilish"},
 			{"command": "review", "description": "PGN partiyani to'liq tahlil qilish"},
 			{"command": "lichess", "description": "Lichess oxirgi partiyasini bepul tahlil qilish"},
@@ -414,13 +414,13 @@ func (b *Bot) welcomeKeyboard(lang string) *inlineKeyboardMarkup {
 func (b *Bot) welcomeText(lang string, returning bool) string {
 	if returning {
 		if lang == "en" {
-			return "<b>♟ Welcome back to ChessUz</b>\n\nOpen the board to continue your analysis, review Chess.com / Lichess games, or challenge a friend with <code>/play 3+2</code>."
+			return "<b>♟ Welcome back to MiraChess</b>\n\nOpen the board to continue your analysis, review Chess.com / Lichess games, or challenge a friend with <code>/play 3+2</code>."
 		}
-		return "<b>♟ ChessUz'ga qaytganingizdan xursandmiz</b>\n\nTahlilni davom ettirish, Chess.com / Lichess o'yinlaringizni ko'rish yoki <code>/play 3+2</code> bilan do'stingizni chaqirish uchun pastdagi tugmani bosing."
+		return "<b>♟ MiraChess'ga qaytganingizdan xursandmiz</b>\n\nTahlilni davom ettirish, Chess.com / Lichess o'yinlaringizni ko'rish yoki <code>/play 3+2</code> bilan do'stingizni chaqirish uchun pastdagi tugmani bosing."
 	}
 
 	if lang == "en" {
-		return "<b>♟ Welcome to ChessUz</b>\n\n" +
+		return "<b>♟ Welcome to MiraChess</b>\n\n" +
 			"Every move has a story. Discover what your games can teach you.\n\n" +
 			"<b>🔍 Deep Chess Analysis</b>\nExplore positions and discover the strongest moves.\n\n" +
 			"<b>🎯 Find Your Mistakes</b>\nIdentify missed opportunities and critical turning points.\n\n" +
@@ -429,13 +429,68 @@ func (b *Bot) welcomeText(lang string, returning bool) string {
 			"<b>⚡ Start Instantly</b>\nTry chess analysis without creating an account."
 	}
 
-	return "<b>♟ ChessUz'ga xush kelibsiz</b>\n\n" +
+	return "<b>♟ MiraChess'ga xush kelibsiz</b>\n\n" +
 		"Har bir yurishning o'z sababi bor. O'yinlaringiz sizga nimani o'rgatishini kashf qiling.\n\n" +
 		"<b>🔍 Chuqur shaxmat tahlili</b>\nPozitsiyalarni tahlil qiling va eng kuchli davomlarni toping.\n\n" +
 		"<b>🎯 Xatolaringizni aniqlang</b>\nQo'ldan boy berilgan imkoniyatlar va hal qiluvchi lahzalarni ko'ring.\n\n" +
 		"<b>🧠 Yurishlarni tushuning</b>\nMuqobil variantlarni sinab ko'ring va qarorlaringizni kuchaytiring.\n\n" +
 		"<b>📚 Shaxsiy o'yinlar kutubxonasi</b>\nO'yinlaringizni saqlang va istalgan vaqt tahlilni davom ettiring.\n\n" +
 		"<b>⚡ Darhol boshlang</b>\nRo'yxatdan o'tmasdan ham hoziroq sinab ko'rishingiz mumkin."
+}
+
+func (b *Bot) SendReviewReadyNotification(ctx context.Context, chatID int64, whiteName, blackName string, whiteAcc, blackAcc float64, blunders, brilliants int, gameID string) {
+	if chatID <= 0 || strings.TrimSpace(b.cfg.Token) == "" {
+		return
+	}
+	lang := b.getLang(chatID)
+	wName := html.EscapeString(strings.TrimSpace(whiteName))
+	if wName == "" {
+		wName = "Oqlar"
+	}
+	bName := html.EscapeString(strings.TrimSpace(blackName))
+	if bName == "" {
+		bName = "Qoralar"
+	}
+
+	var msg string
+	var btnLabel string
+	if lang == "en" {
+		msg = fmt.Sprintf(
+			"<b>♟ Your MiraChess analysis is ready!</b>\n\n"+
+				"• Match: <b>%s</b> vs <b>%s</b>\n"+
+				"• Accuracy: White <code>%.1f%%</code> | Black <code>%.1f%%</code>\n"+
+				"• Highlights: <code>%d</code> brilliant, <code>%d</code> blunders",
+			wName, bName, whiteAcc, blackAcc, brilliants, blunders,
+		)
+		btnLabel = "📊 Open Analysis Report"
+	} else {
+		msg = fmt.Sprintf(
+			"<b>♟ MiraChess tahlilingiz tayyor!</b>\n\n"+
+				"• Partiya: <b>%s</b> — <b>%s</b>\n"+
+				"• Aniqlik: Oqlar <code>%.1f%%</code> | Qoralar <code>%.1f%%</code>\n"+
+				"• Muhim lahzalar: <code>%d</code> ajoyib, <code>%d</code> qo'pol xato",
+			wName, bName, whiteAcc, blackAcc, brilliants, blunders,
+		)
+		btnLabel = "📊 Tahlil hisobotini ochish"
+	}
+
+	var markup *inlineKeyboardMarkup
+	if strings.HasPrefix(b.cfg.WebAppURL, "https://") {
+		targetURL := b.cfg.WebAppURL
+		if strings.TrimSpace(gameID) != "" {
+			sep := "?"
+			if strings.Contains(targetURL, "?") {
+				sep = "&"
+			}
+			targetURL = targetURL + sep + "saved=" + url.QueryEscape(strings.TrimSpace(gameID))
+		}
+		markup = &inlineKeyboardMarkup{
+			InlineKeyboard: [][]inlineKeyboardButton{
+				{{Text: btnLabel, WebApp: &webAppInfo{URL: targetURL}}},
+			},
+		}
+	}
+	b.sendTextWithMarkup(ctx, chatID, msg, markup)
 }
 
 func (b *Bot) sendWelcome(ctx context.Context, chatID int64) {
@@ -446,14 +501,14 @@ func (b *Bot) sendWelcome(ctx context.Context, chatID int64) {
 
 func (b *Bot) sendHelp(ctx context.Context, chatID int64) {
 	lang := b.getLang(chatID)
-	msg := "<b>❓ ChessUz yordam</b>\n\n" +
+	msg := "<b>❓ MiraChess yordam</b>\n\n" +
 		"• <code>/play 3+2</code> — Do'st bilan jonli o'yin ochish\n" +
 		"• <code>/lichess &lt;username&gt;</code> — Lichess o'yiningizni tahlil qilish\n" +
 		"• <code>/chesscom &lt;username&gt;</code> — Chess.com o'yiningizni tahlil qilish\n" +
 		"• <code>/analyze &lt;FEN&gt;</code> — Pozitsiyani tahlil qilish\n" +
 		"• <code>/review &lt;PGN&gt;</code> — Partiyani to'liq tahlil qilish"
 	if lang == "en" {
-		msg = "<b>❓ ChessUz Help</b>\n\n" +
+		msg = "<b>❓ MiraChess Help</b>\n\n" +
 			"• <code>/play 3+2</code> — Create a live game room\n" +
 			"• <code>/lichess &lt;username&gt;</code> — Review your latest Lichess game\n" +
 			"• <code>/chesscom &lt;username&gt;</code> — Review your latest Chess.com game\n" +
@@ -483,13 +538,13 @@ func (b *Bot) handleCallback(ctx context.Context, cb *callbackQuery) {
 		})
 	case "cb:features":
 		lang := b.getLang(chatID)
-		msg := "<b>💡 ChessUz imkoniyatlari</b>\n\n" +
+		msg := "<b>💡 MiraChess imkoniyatlari</b>\n\n" +
 			"• Har bir yurish uchun o'zbekcha tushunarli murabbiy sharhi\n" +
 			"• O'yin tugashi bilan avtomatik Umumiy baholar va aniqlik %\n" +
 			"• Chess.com va Lichess o'yinlarini 1 bosishda yuklash\n" +
 			"• Ro'yxatdan o'tganlarga 300 Elo reyting va jonli xonalar"
 		if lang == "en" {
-			msg = "<b>💡 ChessUz Features</b>\n\n" +
+			msg = "<b>💡 MiraChess Features</b>\n\n" +
 				"• Human-friendly move explanations grounded in engine lines\n" +
 				"• Instant post-game Overall Summary and accuracy breakdown\n" +
 				"• One-click Chess.com & Lichess game import\n" +
@@ -507,7 +562,7 @@ func (b *Bot) sendStatus(ctx context.Context, chatID int64) {
 	snap := b.metrics.Snapshot(poolSize, poolBusy, poolHealthy)
 
 	msg := fmt.Sprintf(
-		"<b>ChessUz Dvigatel Holati</b>\n"+
+		"<b>MiraChess Dvigatel Holati</b>\n"+
 			"• Dvigatel: <code>%s</code>\n"+
 			"• Workerlar: <code>%d/%d</code> (band: %d)\n"+
 			"• Kesh samaradorligi: <code>%.0f%%</code>\n"+

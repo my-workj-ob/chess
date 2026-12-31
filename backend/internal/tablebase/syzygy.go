@@ -165,7 +165,7 @@ func (c *Client) fetchRemote(ctx context.Context, fen string) *Result {
 		return nil
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "ChessUz-Analysis/1.0")
+	req.Header.Set("User-Agent", "MiraChess-Analysis/1.0")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

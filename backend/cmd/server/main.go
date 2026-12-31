@@ -69,7 +69,7 @@ func main() {
 		log.Fatalf("database startup failed: %v", err)
 	}
 	defer store.Close()
-	log.Printf("ChessUz Storage ready | driver=%s", store.Driver())
+	log.Printf("MiraChess Storage ready | driver=%s", store.Driver())
 
 	cache := analysis.NewCache(cfg.CacheCapacity, cfg.CacheTTL)
 	tbClient := tablebase.NewClient(cfg.EnableRemoteTablebase, cfg.TablebaseBaseURL, cfg.TablebaseTimeout, 4096)
@@ -106,6 +106,7 @@ func main() {
 			})
 		})
 		apiServer.SetTelegramStatusProvider(bot.Username)
+		apiServer.SetTelegramReviewNotifier(bot.SendReviewReadyNotification)
 		go bot.Start(appCtx)
 	}
 
@@ -117,7 +118,7 @@ func main() {
 	}
 
 	ident := pool.Identity()
-	log.Printf("ChessUz Analysis Server listening on %s | engine=%s | workers=%d | threads=%d | hash=%dMB",
+	log.Printf("MiraChess Analysis Server listening on %s | engine=%s | workers=%d | threads=%d | hash=%dMB",
 		cfg.ListenAddr, ident.Name, cfg.EngineWorkers, cfg.EngineThreads, cfg.EngineHashMB)
 
 	errCh := make(chan error, 1)
