@@ -67,8 +67,8 @@ export default function AnalysisWorkbenchPage() {
   const [lang, setLang] = useState<Language>("uz");
   const [flipped, setFlipped] = useState(false);
   const [engineEnabled, setEngineEnabled] = useState(true);
-  const [depth, setDepth] = useState(18);
-  const [multiPv, setMultiPv] = useState(3);
+  const [depth, setDepth] = useState(15);
+  const [multiPv, setMultiPv] = useState(2);
   const [showArrows, setShowArrows] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
@@ -463,7 +463,7 @@ export default function AnalysisWorkbenchPage() {
       }
       setReviewLoading(true);
       try {
-        const res = await requestFullReview({ pgn, depth: 12, multiPv: 2 });
+        const res = await requestFullReview({ pgn });
         setReview(res);
         setRightTab("review");
         game.goToPly(0);
@@ -520,12 +520,12 @@ export default function AnalysisWorkbenchPage() {
         }
 
         if (targetGameId) {
-          const persisted = await requestPersistedReview(targetGameId, pgn, { depth: 12, multiPv: 2 });
+          const persisted = await requestPersistedReview(targetGameId, pgn);
           setReview(persisted.review);
           setRightTab("review");
           game.goToPly(0);
         } else {
-          const res = await requestFullReview({ pgn, depth: 12, multiPv: 2 });
+          const res = await requestFullReview({ pgn });
           setReview(res);
           setRightTab("review");
           game.goToPly(0);

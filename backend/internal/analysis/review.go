@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -169,6 +170,38 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 		}
 	}
 
+	if s.posStore != nil {
+		configHash := s.provider.Identity().ConfigHash
+		keys := make([]string, 0, len(specs))
+		keyToNorm := make(map[string]string, len(specs))
+		for _, sp := range specs {
+			if sp.outcome != chess.OutcomeOngoing {
+				continue
+			}
+			norm := chess.NormalizeFENKey(sp.fen)
+			if _, hit := s.cache.Get(configHash, norm, depth, multiPV); hit {
+				continue
+			}
+			dbKey := fmt.Sprintf("%s|%s|mpv=%d", configHash, norm, multiPV)
+			if _, exists := keyToNorm[dbKey]; !exists {
+				keyToNorm[dbKey] = norm
+				keys = append(keys, dbKey)
+			}
+		}
+		if len(keys) > 0 {
+			batchCtx, batchCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+			cachedMap := s.posStore.GetPositionCacheBatch(batchCtx, keys, depth)
+			batchCancel()
+			for dbKey, rawBytes := range cachedMap {
+				var persistedFrame engine.SearchFrame
+				if uErr := json.Unmarshal(rawBytes, &persistedFrame); uErr == nil && len(persistedFrame.Lines) > 0 {
+					persistedFrame.Final = true
+					s.cache.Put(configHash, keyToNorm[dbKey], multiPV, multiPV, persistedFrame)
+				}
+			}
+		}
+	}
+
 	frames := make([]Frame, len(specs))
 	poolSize, _, _ := s.PoolStats()
 	activeReviews := len(s.reviewSem)
@@ -213,6 +246,7 @@ func (s *Service) ReviewGame(ctx context.Context, req ReviewRequest) (*ReviewRes
 					MultiPV:     multiPV,
 					MoveTimeMs:  int(s.cfg.ReviewMoveTime.Milliseconds()),
 					SkipMoveCls: true,
+					SkipL2Read:  true,
 				}, nil)
 				if analyzeErr != nil {
 					errMu.Lock()

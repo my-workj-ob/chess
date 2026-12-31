@@ -21,6 +21,18 @@ services:
         value: "1"
       - key: CHESSUZ_ENGINE_HASH_MB
         value: "32"
+      - key: CHESSUZ_DEFAULT_DEPTH
+        value: "14"
+      - key: CHESSUZ_DEFAULT_MULTIPV
+        value: "2"
+      - key: CHESSUZ_DEFAULT_MOVETIME_MS
+        value: "1200"
+      - key: CHESSUZ_REVIEW_DEPTH
+        value: "10"
+      - key: CHESSUZ_REVIEW_MULTIPV
+        value: "1"
+      - key: CHESSUZ_REVIEW_MOVETIME_MS
+        value: "140"
       - key: CHESSUZ_MAX_CONCURRENT_REVIEWS
         value: "1"
       - key: CHESSUZ_KEEPALIVE_INTERVAL_SEC

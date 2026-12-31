@@ -26,6 +26,7 @@ type Request struct {
 	MultiPV     int      `json:"multiPv,omitempty"`
 	MoveTimeMs  int      `json:"moveTimeMs,omitempty"`
 	SkipMoveCls bool     `json:"-"`
+	SkipL2Read  bool     `json:"-"`
 }
 
 type Frame struct {
@@ -75,6 +76,7 @@ type inflightJob struct {
 
 type PersistentPositionStore interface {
 	GetPositionCache(ctx context.Context, cacheKey string, minDepth int) ([]byte, int, bool)
+	GetPositionCacheBatch(ctx context.Context, cacheKeys []string, minDepth int) map[string][]byte
 	PutPositionCacheRaw(ctx context.Context, cacheKey, normalizedFEN, engineName, engineVersion string, depth, multiPV int, frameJSON []byte) error
 }
 
@@ -281,7 +283,7 @@ func (s *Service) AnalyzeStream(ctx context.Context, req Request, onFrame func(F
 			}
 			return enriched, nil
 		}
-		if s.posStore != nil {
+		if !req.SkipL2Read && s.posStore != nil {
 			dbKey := fmt.Sprintf("%s|%s|mpv=%d", configHash, posInfo.NormalizedKey, multiPV)
 			if rawBytes, _, ok := s.posStore.GetPositionCache(ctx, dbKey, depth); ok {
 				var persistedFrame engine.SearchFrame

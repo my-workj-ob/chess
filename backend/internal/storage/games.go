@@ -701,6 +701,57 @@ func (s *Store) GetPositionCache(ctx context.Context, cacheKey string, minDepth 
 	return raw, depth, true
 }
 
+func (s *Store) GetPositionCacheBatch(ctx context.Context, cacheKeys []string, minDepth int) map[string][]byte {
+	result := make(map[string][]byte)
+	if len(cacheKeys) == 0 {
+		return result
+	}
+	unique := make([]string, 0, len(cacheKeys))
+	seen := make(map[string]struct{}, len(cacheKeys))
+	for _, k := range cacheKeys {
+		if k == "" {
+			continue
+		}
+		if _, ok := seen[k]; !ok {
+			seen[k] = struct{}{}
+			unique = append(unique, k)
+		}
+	}
+	if len(unique) == 0 {
+		return result
+	}
+
+	placeholders := make([]string, len(unique))
+	args := make([]any, 0, len(unique)+1)
+	for i, k := range unique {
+		placeholders[i] = "?"
+		args = append(args, k)
+	}
+	args = append(args, minDepth)
+
+	query := fmt.Sprintf(
+		`SELECT cache_key, frame_json FROM position_analysis_cache WHERE cache_key IN (%s) AND depth >= ?`,
+		strings.Join(placeholders, ","),
+	)
+	rows, err := s.readDB.QueryContext(ctx, s.rebind(query), args...)
+	if err != nil {
+		return result
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var key string
+		var blob []byte
+		if scanErr := rows.Scan(&key, &blob); scanErr != nil {
+			continue
+		}
+		if raw, decErr := decompressBytes(blob); decErr == nil {
+			result[key] = raw
+		}
+	}
+	return result
+}
+
 func (s *Store) PutPositionCacheRaw(
 	ctx context.Context,
 	cacheKey, normalizedFEN, engineName, engineVersion string,
