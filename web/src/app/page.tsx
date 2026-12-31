@@ -613,12 +613,21 @@ export default function AnalysisWorkbenchPage() {
             await saveGameAnalysisToLibrary(saved.id, res, res.plies.length).catch(() => {});
           }
         }
-      } catch {
-        setReviewError(
-          lang === "uz"
-            ? "Tahlil vaqtincha yakunlanmadi. Qayta urinib ko'ring."
-            : "Review could not finish right now. Please try again."
-        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : "";
+        if (msg.includes("empty pgn") || msg.includes("no moves")) {
+          setReviewError(
+            lang === "uz"
+              ? "Bu o'yinda hali yurish qilinmagani uchun tahlil tuzib bo'lmaydi."
+              : "No moves were played in this game to review."
+          );
+        } else {
+          setReviewError(
+            lang === "uz"
+              ? "Tahlil vaqtincha yakunlanmadi. Qayta urinib ko'ring."
+              : "Review could not finish right now. Please try again."
+          );
+        }
       } finally {
         setReviewLoading(false);
       }
