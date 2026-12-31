@@ -13,6 +13,7 @@ import (
 	"chessuz/backend/internal/api"
 	"chessuz/backend/internal/config"
 	"chessuz/backend/internal/engine"
+	"chessuz/backend/internal/keepalive"
 	"chessuz/backend/internal/metrics"
 	"chessuz/backend/internal/storage"
 	"chessuz/backend/internal/tablebase"
@@ -78,8 +79,12 @@ func main() {
 	apiServer.SetStore(store)
 	defer apiServer.Close()
 
-	botCtx, cancelBot := context.WithCancel(context.Background())
-	defer cancelBot()
+	appCtx, cancelApp := context.WithCancel(context.Background())
+	defer cancelApp()
+
+	if cfg.KeepAliveURL != "" {
+		go keepalive.Start(appCtx, cfg.KeepAliveURL, cfg.KeepAliveInterval)
+	}
 
 	if cfg.TelegramBotToken != "" {
 		bot := telegram.NewBot(telegram.BotConfig{
@@ -89,7 +94,7 @@ func main() {
 		}, service, importerAdapter{importer: apiServer.Importer()}, collector)
 		bot.SetRoomManager(apiServer.Rooms())
 		apiServer.SetTelegramStatusProvider(bot.Username)
-		go bot.Start(botCtx)
+		go bot.Start(appCtx)
 	}
 
 	httpServer := &http.Server{
@@ -120,7 +125,7 @@ func main() {
 		log.Printf("http server error: %v", serveErr)
 	}
 
-	cancelBot()
+	cancelApp()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

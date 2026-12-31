@@ -147,6 +147,18 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /ws/game/{code}", s.handleGameWebSocket)
 	if s.frontendProxy != nil {
 		s.mux.Handle("/", s.frontendProxy)
+	} else {
+		s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/" {
+				writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"service":      "ChessUz API",
+				"status":       "ok",
+				"serverTimeMs": time.Now().UnixMilli(),
+			})
+		})
 	}
 }
 

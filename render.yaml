@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: chessuz-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_WEBAPP_URL
+        value: https://mirachess.online
+      - key: CHESSUZ_ALLOWED_ORIGINS
+        value: https://mirachess.online,https://www.mirachess.online
+      - key: CHESSUZ_ENGINE_WORKERS
+        value: "1"
+      - key: CHESSUZ_ENGINE_THREADS
+        value: "1"
+      - key: CHESSUZ_ENGINE_HASH_MB
+        value: "32"
+      - key: CHESSUZ_MAX_CONCURRENT_REVIEWS
+        value: "1"
+      - key: CHESSUZ_KEEPALIVE_INTERVAL_SEC
+        value: "600"
+      - key: CHESSUZ_FRONTEND_URL
+        value: none

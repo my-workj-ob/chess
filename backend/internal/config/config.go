@@ -47,6 +47,8 @@ type Config struct {
 	TelegramBotToken      string
 	TelegramWebAppURL     string
 	TelegramPollTimeout   time.Duration
+	KeepAliveURL          string
+	KeepAliveInterval     time.Duration
 }
 
 func Load() Config {
@@ -61,9 +63,20 @@ func Load() Config {
 		defaultWorkers = 4
 	}
 
+	defaultListen := "127.0.0.1:8080"
+	defaultFrontend := "http://127.0.0.1:3000"
+	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+		defaultListen = "0.0.0.0:" + port
+		defaultFrontend = ""
+	}
+	frontendURL := envString("CHESSUZ_FRONTEND_URL", defaultFrontend)
+	if strings.EqualFold(frontendURL, "none") {
+		frontendURL = ""
+	}
+
 	return Config{
-		ListenAddr:            envString("CHESSUZ_LISTEN_ADDR", "127.0.0.1:8080"),
-		AllowedOrigins:        envList("CHESSUZ_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://127.0.0.1:3000"}),
+		ListenAddr:            envString("CHESSUZ_LISTEN_ADDR", defaultListen),
+		AllowedOrigins:        envList("CHESSUZ_ALLOWED_ORIGINS", []string{"http://localhost:3000", "http://127.0.0.1:3000", "https://mirachess.online", "https://www.mirachess.online"}),
 		TrustedProxies:        envList("CHESSUZ_TRUSTED_PROXIES", nil),
 		EngineBinaryPath:      envString("CHESSUZ_ENGINE_PATH", detectDefaultEnginePath()),
 		EngineWorkers:         envInt("CHESSUZ_ENGINE_WORKERS", defaultWorkers, 1, 32),
@@ -93,12 +106,14 @@ func Load() Config {
 		MaxWSPerIP:            envInt("CHESSUZ_MAX_WS_PER_IP", 32, 1, 2048),
 		MaxReviewPlies:        envInt("CHESSUZ_MAX_REVIEW_PLIES", 240, 20, 600),
 		MaxBodyBytes:          int64(envInt("CHESSUZ_MAX_BODY_BYTES", 131072, 4096, 1048576)),
-		FrontendUpstreamURL:   envString("CHESSUZ_FRONTEND_URL", "http://127.0.0.1:3000"),
+		FrontendUpstreamURL:   frontendURL,
 		DatabaseURL:           envString("DATABASE_URL", envString("CHESSUZ_DATABASE_URL", "")),
 		DatabasePath:          envString("CHESSUZ_DB_PATH", detectDefaultDBPath()),
 		TelegramBotToken:      envString("TELEGRAM_BOT_TOKEN", ""),
 		TelegramWebAppURL:     envString("TELEGRAM_WEBAPP_URL", ""),
 		TelegramPollTimeout:   time.Duration(envInt("TELEGRAM_POLL_TIMEOUT_SEC", 25, 5, 50)) * time.Second,
+		KeepAliveURL:          envString("CHESSUZ_KEEPALIVE_URL", envString("RENDER_EXTERNAL_URL", "")),
+		KeepAliveInterval:     time.Duration(envInt("CHESSUZ_KEEPALIVE_INTERVAL_SEC", 600, 60, 1800)) * time.Second,
 	}
 }
 
@@ -112,6 +127,9 @@ func detectDefaultEnginePath() string {
 		filepath.Join("engines", "sf19", "stockfish", "stockfish-windows-x86-64-universal.exe"),
 		filepath.Join("..", "engines", "sf17", "stockfish", "stockfish-windows-x86-64-sse41-popcnt.exe"),
 		filepath.Join("engines", "sf17", "stockfish", "stockfish-windows-x86-64-sse41-popcnt.exe"),
+		"/usr/local/bin/stockfish",
+		"/usr/games/stockfish",
+		"/usr/bin/stockfish",
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
