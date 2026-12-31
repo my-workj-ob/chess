@@ -195,6 +195,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("DELETE /api/v1/guest/game", s.handleDeleteGuestGame)
 	s.mux.HandleFunc("POST /api/v1/verify/turnstile", s.handleVerifyTurnstile)
 	s.mux.HandleFunc("POST /api/v1/analytics/event", s.handleRecordAnalyticsEvent)
+	s.mux.HandleFunc("POST /api/v1/feedback", s.handleSubmitFeedback)
 	if s.cfg.AdminEnabled && (s.cfg.AppEnv == "development" || s.cfg.AppEnv == "management") {
 		s.mux.HandleFunc("GET /api/v1/admin/overview", s.handleAdminOverview)
 		s.mux.HandleFunc("GET /api/v1/admin/rooms", s.handleAdminRooms)
@@ -206,6 +207,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("DELETE /api/v1/admin/users/{id}/sessions/{prefix}", s.handleAdminRevokeSingleSession)
 		s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.handleAdminAuditLogs)
 		s.mux.HandleFunc("GET /api/v1/admin/analytics", s.handleAdminAnalytics)
+		s.mux.HandleFunc("GET /api/v1/admin/feedback", s.handleAdminFeedback)
 		s.mux.HandleFunc("GET /api/v1/admin/games", s.handleAdminGames)
 	}
 	s.mux.HandleFunc("GET /ws/analyze", s.handleWebSocket)

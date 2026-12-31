@@ -179,3 +179,49 @@ func (s *Server) handleCoachDNA(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, report)
 }
+
+func (s *Server) handleSubmitFeedback(w http.ResponseWriter, r *http.Request) {
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	var payload struct {
+		Message string `json:"message"`
+		Contact string `json:"contact,omitempty"`
+		Page    string `json:"page,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid feedback payload"})
+		return
+	}
+	userID := ""
+	displayName := "Mehmon"
+	if user, err := s.resolveRequestUser(r); err == nil && user != nil {
+		userID = user.ID
+		if strings.TrimSpace(user.DisplayName) != "" {
+			displayName = user.DisplayName
+		}
+	}
+	rec, err := s.store.CreateFeedback(r.Context(), userID, displayName, payload.Contact, payload.Page, payload.Message)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleAdminFeedback(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	items, err := s.store.ListFeedback(r.Context(), 100)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load feedback"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}

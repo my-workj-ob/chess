@@ -219,3 +219,25 @@ export async function fetchCoachDNA(): Promise<CoachDNAReport | null> {
   }
   return res.json();
 }
+
+export async function submitUserFeedback(payload: {
+  message: string;
+  contact?: string;
+  page?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`${getApiBase()}/api/v1/feedback`, {
+      method: "POST",
+      headers: authHeaders(),
+      credentials: "include",
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { ok: false, error: body.error || "Yuborib bo'lmadi" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Tarmoq xatoligi" };
+  }
+}

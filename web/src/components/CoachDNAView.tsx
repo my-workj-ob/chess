@@ -44,6 +44,8 @@ import { MoveBadgeIcon } from "./MoveBadgeIcon";
 interface CoachDNAViewProps {
   lang: Language;
   userId?: string;
+  isGuest?: boolean;
+  onRequireAuth?: (reason: "dna_batch" | "library" | "rated_play") => void;
   onGoImport: () => void;
   onGoAnalyze: () => void;
 }
@@ -88,9 +90,184 @@ function phaseName(phase: string, lang: Language): string {
   return lang === "uz" ? "O'rta o'yin" : "Middlegame";
 }
 
+function buildLocalCoachDNAReport(
+  items: Array<{ gameId: string; title: string; review: import("@/lib/types").ReviewResponse }>
+): CoachDNAReport {
+  const phaseMap: Record<
+    string,
+    { moves: number; accSum: number; blunders: number; mistakes: number; inaccuracy: number }
+  > = {
+    opening: { moves: 0, accSum: 0, blunders: 0, mistakes: 0, inaccuracy: 0 },
+    middlegame: { moves: 0, accSum: 0, blunders: 0, mistakes: 0, inaccuracy: 0 },
+    endgame: { moves: 0, accSum: 0, blunders: 0, mistakes: 0, inaccuracy: 0 },
+  };
+  const openingMap = new Map<
+    string,
+    { eco: string; name: string; games: number; accSum: number; blunders: number }
+  >();
+  const trend: CoachDNAReport["trend"] = [];
+  const puzzles: PersonalPuzzle[] = [];
+
+  let totalMoves = 0;
+  let totalBrilliants = 0;
+  let totalBest = 0;
+  let totalMistakes = 0;
+  let totalBlunders = 0;
+  let gameAccSum = 0;
+
+  items.forEach((item, idx) => {
+    const rev = item.review;
+    const avgGameAcc = Math.round(((rev.white.accuracy + rev.black.accuracy) / 2) * 10) / 10;
+    gameAccSum += avgGameAcc;
+    let gameBlunders = 0;
+
+    for (const p of rev.plies) {
+      totalMoves++;
+      const ph = p.phase === "opening" || p.phase === "endgame" ? p.phase : "middlegame";
+      const pa = phaseMap[ph];
+      pa.moves++;
+      pa.accSum += p.classification.moveAccuracy;
+
+      const cat = p.classification.category;
+      if (cat === "brilliant") totalBrilliants++;
+      else if (cat === "best") totalBest++;
+      else if (cat === "inaccuracy") pa.inaccuracy++;
+      else if (cat === "mistake") {
+        pa.mistakes++;
+        totalMistakes++;
+      } else if (cat === "blunder") {
+        pa.blunders++;
+        totalBlunders++;
+        gameBlunders++;
+      }
+
+      if (
+        (cat === "blunder" || cat === "mistake") &&
+        p.classification.winPercentLoss >= 8.0 &&
+        p.beforeFen &&
+        p.bestMoveUci &&
+        p.bestMoveUci.length >= 4 &&
+        p.bestMoveUci !== p.uci
+      ) {
+        puzzles.push({
+          id: `${item.gameId}:${p.ply}:${p.uci}`,
+          gameId: item.gameId,
+          gameTitle: item.title,
+          ply: p.ply,
+          moveNum: p.moveNum,
+          side: p.side,
+          beforeFen: p.beforeFen,
+          playedUci: p.uci,
+          playedSan: p.san,
+          bestMoveUci: p.bestMoveUci,
+          bestMoveSan: p.bestMoveSan || p.bestMoveUci,
+          bestLineSan: p.bestLineSan,
+          swingPct: Math.round(p.classification.winPercentLoss * 10) / 10,
+          category: cat,
+          phase: ph,
+          openingName: rev.opening?.name,
+          summaryUz: p.explanation.summaryUz,
+          summaryEn: p.explanation.summaryEn,
+        });
+      }
+    }
+
+    trend.push({
+      gameId: item.gameId,
+      title: item.title,
+      accuracy: avgGameAcc,
+      blunders: gameBlunders,
+      createdAt: Date.now() - (items.length - idx) * 1000,
+    });
+
+    const opName = rev.opening?.name || "";
+    const eco = rev.opening?.eco || "";
+    if (opName) {
+      const key = `${eco}|${opName}`;
+      const existing = openingMap.get(key) || { eco, name: opName, games: 0, accSum: 0, blunders: 0 };
+      existing.games++;
+      existing.accSum += avgGameAcc;
+      existing.blunders += gameBlunders;
+      openingMap.set(key, existing);
+    }
+  });
+
+  const phaseOrder = ["opening", "middlegame", "endgame"];
+  let weakest = "";
+  let weakestAcc = 101;
+  let strongest = "";
+  let strongestAcc = -1;
+  const phases = phaseOrder.map((ph) => {
+    const pa = phaseMap[ph];
+    const acc = pa.moves > 0 ? Math.round((pa.accSum / pa.moves) * 10) / 10 : 0;
+    if (pa.moves > 0) {
+      if (acc < weakestAcc) {
+        weakestAcc = acc;
+        weakest = ph;
+      }
+      if (acc > strongestAcc) {
+        strongestAcc = acc;
+        strongest = ph;
+      }
+    }
+    return {
+      phase: ph,
+      moves: pa.moves,
+      accuracy: acc,
+      blunders: pa.blunders,
+      mistakes: pa.mistakes,
+      inaccuracy: pa.inaccuracy,
+    };
+  });
+
+  puzzles.sort((a, b) => b.swingPct - a.swingPct);
+  const topPuzzles = puzzles.slice(0, 30);
+  const openings = Array.from(openingMap.values())
+    .map((o) => ({
+      eco: o.eco,
+      name: o.name,
+      games: o.games,
+      accuracy: Math.round((o.accSum / o.games) * 10) / 10,
+      blunders: o.blunders,
+    }))
+    .sort((a, b) => b.games - a.games || b.accuracy - a.accuracy)
+    .slice(0, 8);
+
+  const weakestLabelUz =
+    weakest === "opening" ? "debyutda" : weakest === "endgame" ? "endshpilda" : "o'rta o'yinda";
+  const weakestLabelEn =
+    weakest === "opening" ? "the opening" : weakest === "endgame" ? "the endgame" : "the middlegame";
+
+  return {
+    gamesAnalyzed: items.length,
+    totalMoves,
+    avgAccuracy: items.length > 0 ? Math.round((gameAccSum / items.length) * 10) / 10 : 0,
+    totalBrilliants,
+    totalBest,
+    totalMistakes,
+    totalBlunders,
+    weakestPhase: weakest,
+    strongestPhase: strongest,
+    insightUz:
+      topPuzzles.length > 0
+        ? `Asosiy o'sish nuqtangiz ${weakestLabelUz} — real o'yinlaringizdan ${topPuzzles.length} ta shaxsiy xato mashqi tayyorlandi. Ularni qayta yechib eng ko'p takrorlanadigan xatolaringizni yo'qoting.`
+        : "Ajoyib barqarorlik! O'yinlaringizda o'rtacha aniqlik yuqori.",
+    insightEn:
+      topPuzzles.length > 0
+        ? `Your biggest growth area is ${weakestLabelEn} — we extracted ${topPuzzles.length} personalized puzzles from your real games.`
+        : "Great consistency! Your average accuracy is strong.",
+    phases,
+    openings,
+    trend,
+    puzzles: topPuzzles,
+  };
+}
+
 export function CoachDNAView({
   lang,
   userId,
+  isGuest,
+  onRequireAuth,
   onGoImport,
   onGoAnalyze,
 }: CoachDNAViewProps) {
@@ -134,6 +311,10 @@ export function CoachDNAView({
     if (!cleanUser || batchRunning) {
       return;
     }
+    if (isGuest && batchCount > 5 && onRequireAuth) {
+      onRequireAuth("dna_batch");
+      return;
+    }
     batchAbortRef.current = false;
     setBatchRunning(true);
     setBatchError(null);
@@ -144,6 +325,12 @@ export function CoachDNAView({
         ? `${batchSource === "chesscom" ? "Chess.com" : "Lichess"} o'yinlari yuklanmoqda...`
         : `Fetching ${batchSource === "chesscom" ? "Chess.com" : "Lichess"} games...`
     );
+
+    const collectedReviews: Array<{
+      gameId: string;
+      title: string;
+      review: import("@/lib/types").ReviewResponse;
+    }> = [];
 
     try {
       const page = await fetchExternalGamesPage(batchSource, cleanUser, batchCount, "");
@@ -168,78 +355,79 @@ export function CoachDNAView({
         setBatchCurrentLabel(title);
 
         try {
-          const parsed = importPGNToTree(g.pgn);
-          if (!parsed.ok || !parsed.tree) {
-            completed++;
-            setBatchDone(completed);
-            continue;
-          }
-          const headers = parsed.headers || {};
-          const mainline = getMainlineNodes(parsed.tree);
-          if (mainline.length < 4) {
-            completed++;
-            setBatchDone(completed);
-            continue;
-          }
-          const lastNode = mainline[mainline.length - 1];
-          const payload: SaveGamePayload = {
-            title,
-            whitePlayer: g.white || headers.White || "",
-            blackPlayer: g.black || headers.Black || "",
-            whiteRating: g.whiteRating,
-            blackRating: g.blackRating,
-            result: g.result || headers.Result || "*",
-            gameDate: g.date || headers.Date || "",
-            timeControl: g.timeControl || headers.TimeControl || "",
-            tournament: headers.Event || "",
-            openingName: g.opening || "",
-            ecoCode: headers.ECO || "",
-            source: batchSource,
-            status: "completed",
-            initialFen: parsed.tree.startFen,
-            currentFen: lastNode.fen,
-            previewFen: lastNode.fen,
-            plyCount: mainline.length,
-            isFavorite: false,
-            userNotes: "",
-            lastViewedNodeId: lastNode.id,
-            boardOrientation: g.black?.toLowerCase() === cleanUser.toLowerCase() ? "b" : "w",
-            tree: parsed.tree,
-            contentFingerprint: computeGameFingerprint(
-              parsed.tree,
-              {
-                White: g.white || headers.White || "",
-                Black: g.black || headers.Black || "",
-                Date: g.date || headers.Date || "",
-              },
-              batchSource
-            ),
-            allowDuplicate: false,
-          };
+          const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 1 });
+          let targetGameId = `batch_${completed}_${Date.now()}`;
 
-          let targetGameId = "";
-          let alreadyAnalyzed = false;
           try {
-            const saved = await saveLibraryGame(payload);
-            targetGameId = saved.id;
-          } catch (saveErr) {
-            if (saveErr instanceof LibraryDuplicateError && saveErr.existingId) {
-              targetGameId = saveErr.existingId;
-              if (saveErr.game?.analysisStatus === "complete") {
-                alreadyAnalyzed = true;
+            const parsed = importPGNToTree(g.pgn);
+            if (parsed.ok && parsed.tree) {
+              const headers = parsed.headers || {};
+              const mainline = getMainlineNodes(parsed.tree);
+              if (mainline.length >= 2) {
+                const lastNode = mainline[mainline.length - 1];
+                const payload: SaveGamePayload = {
+                  title,
+                  whitePlayer: g.white || headers.White || "",
+                  blackPlayer: g.black || headers.Black || "",
+                  whiteRating: g.whiteRating,
+                  blackRating: g.blackRating,
+                  result: g.result || headers.Result || "*",
+                  gameDate: g.date || headers.Date || "",
+                  timeControl: g.timeControl || headers.TimeControl || "",
+                  tournament: headers.Event || "",
+                  openingName: g.opening || rev.opening?.name || "",
+                  ecoCode: headers.ECO || rev.opening?.eco || "",
+                  source: batchSource,
+                  status: "completed",
+                  initialFen: parsed.tree.startFen,
+                  currentFen: lastNode.fen,
+                  previewFen: lastNode.fen,
+                  plyCount: mainline.length,
+                  isFavorite: false,
+                  userNotes: "",
+                  lastViewedNodeId: lastNode.id,
+                  boardOrientation: g.black?.toLowerCase() === cleanUser.toLowerCase() ? "b" : "w",
+                  tree: parsed.tree,
+                  contentFingerprint: computeGameFingerprint(
+                    parsed.tree,
+                    {
+                      White: g.white || headers.White || "",
+                      Black: g.black || headers.Black || "",
+                      Date: g.date || headers.Date || "",
+                    },
+                    batchSource
+                  ),
+                  allowDuplicate: false,
+                };
+                try {
+                  const saved = await saveLibraryGame(payload);
+                  targetGameId = saved.id;
+                } catch (saveErr) {
+                  if (saveErr instanceof LibraryDuplicateError && saveErr.existingId) {
+                    targetGameId = saveErr.existingId;
+                  }
+                }
+                if (targetGameId && !targetGameId.startsWith("batch_")) {
+                  await saveGameAnalysisToLibrary(targetGameId, rev, rev.plies.length).catch(() => {});
+                }
               }
             }
-          }
+          } catch {}
 
-          if (targetGameId && !alreadyAnalyzed && !batchAbortRef.current) {
-            const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 1 });
-            await saveGameAnalysisToLibrary(targetGameId, rev, rev.plies.length).catch(() => {});
-          }
+          collectedReviews.push({ gameId: targetGameId, title, review: rev });
+          setReport(buildLocalCoachDNAReport(collectedReviews));
         } catch {}
 
         completed++;
         setBatchDone(completed);
-        await loadReport(true);
+      }
+
+      if (collectedReviews.length === 0) {
+        setBatchError(
+          lang === "uz"
+            ? "O'yinlarni tahlil qilib bo'lmadi. Birozdan keyin qayta urinib ko'ring."
+            : "Could not analyze these games right now. Please try again shortly."
+        );
       }
     } catch (err) {
       setBatchError(
@@ -252,9 +440,12 @@ export function CoachDNAView({
     } finally {
       setBatchRunning(false);
       setBatchCurrentLabel("");
-      await loadReport(true);
+      const serverData = await fetchCoachDNA().catch(() => null);
+      if (serverData && serverData.gamesAnalyzed >= collectedReviews.length) {
+        setReport(serverData);
+      }
     }
-  }, [batchUsername, batchSource, batchCount, batchRunning, lang, loadReport]);
+  }, [batchUsername, batchSource, batchCount, batchRunning, isGuest, onRequireAuth, lang]);
 
   useEffect(() => {
     setSolvedIds(loadSolvedIds());

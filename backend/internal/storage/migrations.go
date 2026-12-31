@@ -230,6 +230,22 @@ CREATE INDEX IF NOT EXISTS idx_analytics_event_time ON analytics_events(event_na
 CREATE INDEX IF NOT EXISTS idx_analytics_session ON analytics_events(session_id);
 `,
 	},
+	{
+		version: 4,
+		sql: `
+CREATE TABLE IF NOT EXISTS user_feedback (
+	id TEXT PRIMARY KEY,
+	user_id TEXT NOT NULL DEFAULT '',
+	display_name TEXT NOT NULL DEFAULT '',
+	contact TEXT NOT NULL DEFAULT '',
+	page TEXT NOT NULL DEFAULT 'pricing',
+	message TEXT NOT NULL,
+	created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_feedback_created ON user_feedback(created_at DESC);
+`,
+	},
 }
 
 func adaptMigrationSQL(raw string, isPostgres bool) string {

@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { AccountModal } from "@/components/AccountModal";
 import { AppSidebar, type WorkbenchMode } from "@/components/AppSidebar";
+import { AuthPromptModal, type AuthGateReason } from "@/components/AuthPromptModal";
 import { BoardViewport, type BoardArrow, type BoardMoveBadge } from "@/components/BoardViewport";
 import { CoachDNAView } from "@/components/CoachDNAView";
 import { EngineLinesPanel } from "@/components/EngineLinesPanel";
@@ -44,6 +45,7 @@ import { MoveExplanationCard } from "@/components/MoveExplanationCard";
 import { MoveHistoryPanel } from "@/components/MoveHistoryPanel";
 import { OnboardingView } from "@/components/OnboardingView";
 import { PlayArena } from "@/components/PlayArena";
+import { PricingView } from "@/components/PricingView";
 import { SettingsView } from "@/components/SettingsView";
 import { getTelegramStartParam, triggerHaptic } from "@/components/TelegramBridge";
 import { TurnstileVerifier } from "@/components/TurnstileVerifier";
@@ -87,6 +89,7 @@ export function MiraChessWorkbench({
   const [multiPv, setMultiPv] = useState(2);
   const [showArrows, setShowArrows] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [authGateReason, setAuthGateReason] = useState<AuthGateReason | null>(null);
   const [rightTab, setRightTab] = useState<"moves" | "review">("moves");
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [review, setReview] = useState<ReviewResponse | null>(null);
@@ -163,7 +166,9 @@ export function MiraChessWorkbench({
                 ? "/coach"
                 : nextMode === "import"
                   ? "/import"
-                  : "/settings";
+                  : nextMode === "pricing"
+                    ? "/pricing"
+                    : "/settings";
       const currentFull = window.location.pathname + window.location.search;
       if (currentFull !== targetPath) {
         try {
@@ -189,6 +194,8 @@ export function MiraChessWorkbench({
         setMode("coach");
       } else if (path.startsWith("/import")) {
         setMode("import");
+      } else if (path.startsWith("/pricing")) {
+        setMode("pricing");
       } else if (path.startsWith("/settings")) {
         setMode("settings");
       } else {
@@ -1104,6 +1111,7 @@ export function MiraChessWorkbench({
           }}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onOpenImport={() => navigateMode("import")}
+          onOpenPricing={() => navigateMode("pricing")}
           onOpenAccount={() => setAccountOpen(true)}
           onOpenSettings={() => navigateMode("settings")}
           onOpenOnboarding={() => {
@@ -1116,9 +1124,13 @@ export function MiraChessWorkbench({
         <CoachDNAView
           lang={lang}
           userId={sync.user?.id}
+          isGuest={!sync.user || sync.user.authProvider === "guest"}
+          onRequireAuth={(reason) => setAuthGateReason(reason)}
           onGoImport={() => navigateMode("import")}
           onGoAnalyze={() => navigateMode("analyze")}
         />
+      ) : mode === "pricing" ? (
+        <PricingView lang={lang} />
       ) : mode === "import" ? (
         <ImportView
           lang={lang}
@@ -1697,6 +1709,14 @@ export function MiraChessWorkbench({
         isGuest={!sync.user || sync.user.authProvider === "guest"}
         onCancel={() => setLeaveModalOpen(false)}
         onConfirm={() => void handleConfirmLeaveGame()}
+      />
+
+      <AuthPromptModal
+        open={authGateReason !== null}
+        reason={authGateReason}
+        lang={lang}
+        onClose={() => setAuthGateReason(null)}
+        onOpenAuth={() => setAccountOpen(true)}
       />
 
       <AccountModal

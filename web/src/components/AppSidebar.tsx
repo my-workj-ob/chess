@@ -6,6 +6,7 @@ import {
   BookMarked,
   Brain,
   Compass,
+  CreditCard,
   Download,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/types";
 
-export type WorkbenchMode = "play" | "analyze" | "library" | "coach" | "import" | "settings";
+export type WorkbenchMode = "play" | "analyze" | "library" | "coach" | "import" | "pricing" | "settings";
 
 interface AppSidebarProps {
   mode: WorkbenchMode;
@@ -29,6 +30,7 @@ interface AppSidebarProps {
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
   onOpenImport: () => void;
+  onOpenPricing: () => void;
   onOpenAccount: () => void;
   onOpenSettings: () => void;
   onOpenOnboarding: () => void;
@@ -45,6 +47,7 @@ export function AppSidebar({
   onToggleCollapse,
   onCloseMobile,
   onOpenImport,
+  onOpenPricing,
   onOpenAccount,
   onOpenSettings,
   onOpenOnboarding,
@@ -89,6 +92,12 @@ export function AppSidebar({
       label: lang === "uz" ? "O'yin yuklash" : "Import Game",
       icon: Download,
       onClick: onOpenImport,
+    },
+    {
+      key: "pricing",
+      label: lang === "uz" ? "Tariflar" : "Pricing",
+      icon: CreditCard,
+      onClick: onOpenPricing,
     },
     {
       key: "settings",
@@ -143,6 +152,7 @@ export function AppSidebar({
             const Icon = item.icon;
             const active =
               (item.key === "import" && mode === "import") ||
+              (item.key === "pricing" && mode === "pricing") ||
               (item.key === "settings" && mode === "settings");
             return (
               <button
