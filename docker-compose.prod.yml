@@ -1,0 +1,77 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      CHESSUZ_ENV: production
+      CHESSUZ_ADMIN_ENABLED: "false"
+      CHESSUZ_LISTEN_ADDR: ":8080"
+      CHESSUZ_FRONTEND_URL: ""
+      CHESSUZ_ALLOWED_ORIGINS: "https://${DOMAIN:-mirachess.online},https://www.${DOMAIN:-mirachess.online}"
+      TELEGRAM_WEBAPP_URL: "https://${DOMAIN:-mirachess.online}"
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/v1/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: ""
+        NEXT_PUBLIC_WS_BASE: ""
+        NEXT_PUBLIC_TURNSTILE_SITE_KEY: "${NEXT_PUBLIC_TURNSTILE_SITE_KEY:-}"
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_BASE: ""
+      NEXT_PUBLIC_WS_BASE: ""
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - web
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: "${DOMAIN:-mirachess.online}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["localdb"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-mirachess}"
+      POSTGRES_USER: "${POSTGRES_USER:-mirachess}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change-me-strong-password}"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_data:

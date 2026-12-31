@@ -1,0 +1,19 @@
+{$DOMAIN:mirachess.online}, www.{$DOMAIN:mirachess.online} {
+	encode zstd gzip
+
+	@streaming path /api/v1/review/stream
+	handle @streaming {
+		reverse_proxy backend:8080 {
+			flush_interval -1
+		}
+	}
+
+	@api path /api/* /ws/*
+	handle @api {
+		reverse_proxy backend:8080
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}
