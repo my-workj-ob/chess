@@ -119,3 +119,27 @@ export function trackAnalyticsEvent(eventName: string, source?: string): void {
     }),
   }).catch(() => {});
 }
+
+export async function verifyTurnstileToken(token: string): Promise<boolean> {
+  if (!token.trim()) {
+    return false;
+  }
+  try {
+    const res = await fetch(`${getApiBase()}/api/v1/verify/turnstile`, {
+      method: "POST",
+      headers: authHeaders(),
+      credentials: "include",
+      body: JSON.stringify({
+        token: token.trim(),
+        sessionId: getVisitorSessionId(),
+      }),
+    });
+    if (!res.ok) {
+      return false;
+    }
+    const data = await res.json().catch(() => ({}));
+    return Boolean(data.verified);
+  } catch {
+    return false;
+  }
+}

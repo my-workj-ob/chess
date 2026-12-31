@@ -41,6 +41,7 @@ import {
   getStoredAdminKey,
   revokeAllUserSessions,
   setStoredAdminKey,
+  setStoredAdminTotp,
   updateAdminUser,
   type AdminAnalyticsReport,
   type AdminAuditLogRow,
@@ -100,6 +101,7 @@ export default function AdminDashboardPage() {
   const [authorized, setAuthorized] = useState<boolean>(false);
   const [checkingAuth, setCheckingAuth] = useState<boolean>(true);
   const [keyInput, setKeyInput] = useState<string>("");
+  const [totpInput, setTotpInput] = useState<string>("");
   const [authError, setAuthError] = useState<string | null>(null);
 
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
@@ -181,12 +183,15 @@ export default function AdminDashboardPage() {
       return;
     }
     setStoredAdminKey(clean);
+    setStoredAdminTotp(totpInput.trim());
     await loadAll(clean);
   };
 
   const handleAdminLogout = () => {
     setStoredAdminKey("");
+    setStoredAdminTotp("");
     setKeyInput("");
+    setTotpInput("");
     setAuthorized(false);
   };
 
@@ -276,6 +281,19 @@ export default function AdminDashboardPage() {
                   autoFocus
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-[#A1A6B3]">MFA kod (ixtiyoriy)</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={totpInput}
+                onChange={(e) => setTotpInput(e.target.value.replace(/\D/g, ""))}
+                placeholder="6 xonali Authenticator kodi"
+                className="w-full h-10 px-3 rounded-lg border border-[#2A2D35] bg-[#121316] text-xs font-mono text-[#F4F5F7] placeholder:text-[#5B606E] focus:outline-none focus:border-[#A3E635]"
+              />
             </div>
 
             {authError && (

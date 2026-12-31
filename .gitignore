@@ -13,6 +13,7 @@ web/out/
 web/.vercel/
 .env
 .env.local
+.env.management
 .env.*.local
 *.log
 .DS_Store

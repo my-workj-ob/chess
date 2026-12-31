@@ -1,6 +1,7 @@
 import { getStoredSessionToken, type AuthUser, type GameSummaryItem } from "./libraryApi";
 
 const ADMIN_KEY_STORAGE = "chessuz_admin_key_v1";
+const ADMIN_TOTP_STORAGE = "chessuz_admin_totp_v1";
 
 function getApiBase(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE;
@@ -41,13 +42,41 @@ export function setStoredAdminKey(key: string): void {
   } catch {}
 }
 
-function buildAdminHeaders(adminKey?: string): HeadersInit {
+export function getStoredAdminTotp(): string {
+  if (typeof window === "undefined") {
+    return "";
+  }
+  try {
+    return window.sessionStorage.getItem(ADMIN_TOTP_STORAGE) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredAdminTotp(code: string): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (code.trim()) {
+      window.sessionStorage.setItem(ADMIN_TOTP_STORAGE, code.trim());
+    } else {
+      window.sessionStorage.removeItem(ADMIN_TOTP_STORAGE);
+    }
+  } catch {}
+}
+
+function buildAdminHeaders(adminKey?: string, totpCode?: string): HeadersInit {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
   const key = (adminKey ?? getStoredAdminKey()).trim();
   if (key) {
     headers["X-Admin-Key"] = key;
+  }
+  const totp = (totpCode ?? getStoredAdminTotp()).trim();
+  if (totp) {
+    headers["X-Admin-TOTP"] = totp;
   }
   const tok = getStoredSessionToken();
   if (tok) {

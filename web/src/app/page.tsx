@@ -45,6 +45,7 @@ import { OnboardingView } from "@/components/OnboardingView";
 import { PlayArena } from "@/components/PlayArena";
 import { getTelegramStartParam, triggerHaptic } from "@/components/TelegramBridge";
 import { TelemetryDrawer } from "@/components/TelemetryDrawer";
+import { TurnstileVerifier } from "@/components/TurnstileVerifier";
 import { VariationCommentBar } from "@/components/VariationCommentBar";
 import { useAnalysisStream } from "@/hooks/useAnalysisStream";
 import { useChessGame } from "@/hooks/useChessGame";
@@ -1680,6 +1681,7 @@ export default function AnalysisWorkbenchPage() {
         </div>
       )}
 
+      <TurnstileVerifier />
       <TelemetryDrawer
         open={telemetryOpen}
         lang={lang}
