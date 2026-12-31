@@ -1,0 +1,497 @@
+package storage
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const (
+	sessionTTL        = 30 * 24 * time.Hour
+	sessionCacheTTL   = 3 * time.Minute
+	maxSessionCache   = 10000
+	passwordIterCount = 120000
+)
+
+type cachedSession struct {
+	user      User
+	expiresAt int64
+	cachedAt  time.Time
+}
+
+type Store struct {
+	db           *sql.DB
+	readDB       *sql.DB
+	sessionMu    sync.RWMutex
+	sessionCache map[string]cachedSession
+}
+
+func Open(dbPath string) (*Store, error) {
+	clean := strings.TrimSpace(dbPath)
+	if clean == "" {
+		clean = filepath.Join("data", "chessuz.db")
+	}
+	if clean != ":memory:" && !strings.HasPrefix(clean, "file:") {
+		if dir := filepath.Dir(clean); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return nil, fmt.Errorf("create db directory: %w", err)
+			}
+		}
+	}
+
+	dsn := clean
+	if clean != ":memory:" && !strings.Contains(clean, "?") {
+		dsn = clean + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)&_pragma=cache_size(-16000)"
+	}
+
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("apply pragmas: %w", err)
+	}
+	if err := runMigrations(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+
+	readDB := db
+	if clean != ":memory:" && !strings.HasPrefix(clean, "file::memory:") {
+		readDSN := clean
+		if !strings.Contains(clean, "?") {
+			readDSN = clean + "?_pragma=journal_mode(WAL)&_pragma=query_only(ON)&_pragma=busy_timeout(5000)&_pragma=cache_size(-16000)"
+		}
+		if rdb, rErr := sql.Open("sqlite", readDSN); rErr == nil {
+			rdb.SetMaxOpenConns(16)
+			rdb.SetMaxIdleConns(8)
+			rdb.SetConnMaxLifetime(0)
+			if pErr := rdb.Ping(); pErr == nil {
+				readDB = rdb
+			} else {
+				_ = rdb.Close()
+			}
+		}
+	}
+
+	return &Store{
+		db:           db,
+		readDB:       readDB,
+		sessionCache: make(map[string]cachedSession, 256),
+	}, nil
+}
+
+func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	if s.readDB != nil && s.readDB != s.db {
+		_ = s.readDB.Close()
+	}
+	if s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+func (s *Store) invalidateUserSessions(userID string) {
+	s.sessionMu.Lock()
+	for k, v := range s.sessionCache {
+		if v.user.ID == userID {
+			delete(s.sessionCache, k)
+		}
+	}
+	s.sessionMu.Unlock()
+}
+
+func (s *Store) CreateGuestSession(ctx context.Context, displayName string) (*AuthSession, error) {
+	now := time.Now().UnixMilli()
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = "Mehmon"
+	}
+	u := User{
+		ID:           "usr_" + randomHex(12),
+		AuthProvider: "guest",
+		DisplayName:  truncateRunes(name, 48),
+		PlanTier:     "free",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+		 VALUES(?, ?, '', '', ?, '', ?, ?, ?)`,
+		u.ID, u.AuthProvider, u.DisplayName, u.PlanTier, u.CreatedAt, u.UpdatedAt,
+	); err != nil {
+		return nil, err
+	}
+	return s.issueSession(ctx, u)
+}
+
+func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, displayName, username string) (*AuthSession, error) {
+	if telegramID <= 0 {
+		return nil, errors.New("invalid telegram id")
+	}
+	extID := fmt.Sprintf("%d", telegramID)
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = strings.TrimSpace(username)
+	}
+	if name == "" {
+		name = "Telegram"
+	}
+	name = truncateRunes(name, 48)
+	now := time.Now().UnixMilli()
+
+	var u User
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		 FROM users WHERE auth_provider = 'telegram' AND external_id = ?`,
+		extID,
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		u = User{
+			ID:           "usr_" + randomHex(12),
+			AuthProvider: "telegram",
+			ExternalID:   extID,
+			DisplayName:  name,
+			PlanTier:     "free",
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		if _, insErr := s.db.ExecContext(ctx,
+			`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+			 VALUES(?, 'telegram', ?, '', ?, '', 'free', ?, ?)`,
+			u.ID, u.ExternalID, u.DisplayName, u.CreatedAt, u.UpdatedAt,
+		); insErr != nil {
+			return nil, insErr
+		}
+	} else if err != nil {
+		return nil, err
+	} else if u.DisplayName != name {
+		u.DisplayName = name
+		u.UpdatedAt = now
+		_, _ = s.db.ExecContext(ctx, `UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`, name, now, u.ID)
+	}
+
+	return s.issueSession(ctx, u)
+}
+
+func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displayName, upgradeGuestID string) (*AuthSession, error) {
+	normUser := normalizeUsername(username)
+	if len(normUser) < 3 || len(normUser) > 32 {
+		return nil, errors.New("username must be 3-32 characters")
+	}
+	if len(password) < 6 || len(password) > 128 {
+		return nil, errors.New("password must be 6-128 characters")
+	}
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = normUser
+	}
+	name = truncateRunes(name, 48)
+	hash := hashPassword(password)
+	now := time.Now().UnixMilli()
+
+	var existing int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE username = ?`, normUser).Scan(&existing); err != nil {
+		return nil, err
+	}
+	if existing > 0 {
+		return nil, ErrUsernameTaken
+	}
+
+	if strings.TrimSpace(upgradeGuestID) != "" {
+		var prov string
+		err := s.db.QueryRowContext(ctx, `SELECT auth_provider FROM users WHERE id = ?`, upgradeGuestID).Scan(&prov)
+		if err == nil && prov == "guest" {
+			if _, updErr := s.db.ExecContext(ctx,
+				`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
+				normUser, name, hash, now, upgradeGuestID,
+			); updErr != nil {
+				return nil, updErr
+			}
+			s.invalidateUserSessions(upgradeGuestID)
+			u, getErr := s.GetUserByID(ctx, upgradeGuestID)
+			if getErr != nil {
+				return nil, getErr
+			}
+			return s.issueSession(ctx, *u)
+		}
+	}
+
+	u := User{
+		ID:           "usr_" + randomHex(12),
+		AuthProvider: "local",
+		Username:     normUser,
+		DisplayName:  name,
+		PlanTier:     "free",
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+		 VALUES(?, 'local', '', ?, ?, ?, 'free', ?, ?)`,
+		u.ID, u.Username, u.DisplayName, hash, u.CreatedAt, u.UpdatedAt,
+	); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			return nil, ErrUsernameTaken
+		}
+		return nil, err
+	}
+	return s.issueSession(ctx, u)
+}
+
+func (s *Store) LoginLocalUser(ctx context.Context, username, password string) (*AuthSession, error) {
+	normUser := normalizeUsername(username)
+	var u User
+	var passHash string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at
+		 FROM users WHERE username = ? AND auth_provider = 'local'`,
+		normUser,
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &passHash, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrInvalidCreds
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !verifyPassword(password, passHash) {
+		return nil, ErrInvalidCreds
+	}
+	return s.issueSession(ctx, u)
+}
+
+func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
+	var u User
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		 FROM users WHERE id = ?`,
+		id,
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, error) {
+	tok := strings.TrimSpace(rawToken)
+	if tok == "" {
+		return nil, ErrNotFound
+	}
+	hash := sha256Hex(tok)
+	now := time.Now()
+	nowMs := now.UnixMilli()
+
+	s.sessionMu.RLock()
+	if entry, ok := s.sessionCache[hash]; ok {
+		s.sessionMu.RUnlock()
+		if entry.expiresAt > nowMs && now.Sub(entry.cachedAt) < sessionCacheTTL {
+			uCopy := entry.user
+			return &uCopy, nil
+		}
+		s.sessionMu.Lock()
+		delete(s.sessionCache, hash)
+		s.sessionMu.Unlock()
+	} else {
+		s.sessionMu.RUnlock()
+	}
+
+	var u User
+	var expiresAt int64
+	err := s.readDB.QueryRowContext(ctx,
+		`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.created_at, u.updated_at, s.expires_at
+		 FROM sessions s
+		 JOIN users u ON u.id = s.user_id
+		 WHERE s.token_hash = ?`,
+		hash,
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if expiresAt <= nowMs {
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
+		return nil, ErrNotFound
+	}
+
+	s.sessionMu.Lock()
+	if len(s.sessionCache) >= maxSessionCache {
+		for k := range s.sessionCache {
+			delete(s.sessionCache, k)
+			if len(s.sessionCache) < maxSessionCache/2 {
+				break
+			}
+		}
+	}
+	s.sessionCache[hash] = cachedSession{
+		user:      u,
+		expiresAt: expiresAt,
+		cachedAt:  now,
+	}
+	s.sessionMu.Unlock()
+
+	return &u, nil
+}
+
+func (s *Store) DeleteSession(ctx context.Context, rawToken string) error {
+	tok := strings.TrimSpace(rawToken)
+	if tok == "" {
+		return nil
+	}
+	hash := sha256Hex(tok)
+	s.sessionMu.Lock()
+	delete(s.sessionCache, hash)
+	s.sessionMu.Unlock()
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
+	return err
+}
+
+func (s *Store) issueSession(ctx context.Context, u User) (*AuthSession, error) {
+	rawToken := randomHex(32)
+	now := time.Now()
+	expiresAt := now.Add(sessionTTL).UnixMilli()
+	if _, err := s.db.ExecContext(ctx,
+		`INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)`,
+		sha256Hex(rawToken), u.ID, expiresAt, now.UnixMilli(),
+	); err != nil {
+		return nil, err
+	}
+	return &AuthSession{
+		Token:     rawToken,
+		User:      u,
+		ExpiresAt: expiresAt,
+	}, nil
+}
+
+func compressBytes(raw []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buf, gzip.BestSpeed)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := zw.Write(raw); err != nil {
+		_ = zw.Close()
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func decompressBytes(data []byte) ([]byte, error) {
+	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
+		zr, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, err
+		}
+		defer zr.Close()
+		return io.ReadAll(io.LimitReader(zr, 16*1024*1024))
+	}
+	return data, nil
+}
+
+func hashPassword(password string) string {
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	derived := derivePasswordKey(password, salt, passwordIterCount)
+	return fmt.Sprintf("v1$%d$%s$%s", passwordIterCount, hex.EncodeToString(salt), hex.EncodeToString(derived))
+}
+
+func verifyPassword(password, encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 4 || parts[0] != "v1" {
+		return false
+	}
+	salt, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return false
+	}
+	expected, err := hex.DecodeString(parts[3])
+	if err != nil {
+		return false
+	}
+	derived := derivePasswordKey(password, salt, passwordIterCount)
+	return hmac.Equal(derived, expected)
+}
+
+func derivePasswordKey(password string, salt []byte, iterations int) []byte {
+	mac := hmac.New(sha256.New, []byte(password))
+	mac.Write(salt)
+	mac.Write([]byte{0, 0, 0, 1})
+	u := mac.Sum(nil)
+	out := make([]byte, len(u))
+	copy(out, u)
+	for i := 1; i < iterations; i++ {
+		m := hmac.New(sha256.New, []byte(password))
+		m.Write(u)
+		u = m.Sum(nil)
+		for j := range out {
+			out[j] ^= u[j]
+		}
+	}
+	return out
+}
+
+func sha256Hex(v string) string {
+	sum := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(sum[:])
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func normalizeUsername(raw string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max])
+}

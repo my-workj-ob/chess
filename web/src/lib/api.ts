@@ -1,0 +1,274 @@
+import type {
+  AnalysisFrame,
+  CreateGameResponse,
+  EngineScore,
+  GameRoomSnapshot,
+  HealthResponse,
+  ImportedGame,
+  JoinGameResponse,
+  MetricsSnapshot,
+  ReviewResponse,
+} from "./types";
+
+function getApiBase(): string {
+  const configured = process.env.NEXT_PUBLIC_API_BASE;
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+  if (typeof window !== "undefined") {
+    const { hostname, port } = window.location;
+    if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
+      return "http://127.0.0.1:8080";
+    }
+    return "";
+  }
+  return "http://127.0.0.1:8080";
+}
+
+export function getWebSocketURL(): string {
+  const configuredWs = process.env.NEXT_PUBLIC_WS_BASE;
+  if (configuredWs) {
+    return `${configuredWs.replace(/\/+$/, "")}/ws/analyze`;
+  }
+  const apiBase = getApiBase();
+  if (apiBase) {
+    return `${apiBase.replace(/^http/, "ws")}/ws/analyze`;
+  }
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/ws/analyze`;
+  }
+  return "ws://127.0.0.1:8080/ws/analyze";
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  const res = await fetch(`${getApiBase()}/api/v1/health`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Health check failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchMetrics(): Promise<MetricsSnapshot> {
+  const res = await fetch(`${getApiBase()}/api/v1/metrics`, { cache: "no-store" });
+  if (!res.ok) {
+    throw new Error(`Metrics fetch failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function requestPositionAnalysis(payload: {
+  fen: string;
+  startFen?: string;
+  movesUci?: string[];
+  gameKey?: string;
+  previousFen?: string;
+  lastMoveUci?: string;
+  depth?: number;
+  multiPv?: number;
+}): Promise<AnalysisFrame> {
+  const res = await fetch(`${getApiBase()}/api/v1/analyze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Analyze failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function requestFullReview(payload: {
+  pgn: string;
+  depth?: number;
+  multiPv?: number;
+}): Promise<ReviewResponse> {
+  const res = await fetch(`${getApiBase()}/api/v1/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Game review failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchExternalGames(
+  source: "lichess" | "chesscom",
+  username: string,
+  max = 8
+): Promise<ImportedGame[]> {
+  const res = await fetch(
+    `${getApiBase()}/api/v1/import/${source}?username=${encodeURIComponent(username.trim())}&max=${max}`,
+    { cache: "no-store" }
+  );
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Import failed: ${res.status}`);
+  }
+  const data = await res.json();
+  return data.games || [];
+}
+
+export function getGameWebSocketURL(code: string, token?: string, name?: string): string {
+  const params = new URLSearchParams();
+  if (token) {
+    params.set("token", token);
+  }
+  if (name) {
+    params.set("name", name);
+  }
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const configuredWs = process.env.NEXT_PUBLIC_WS_BASE;
+  if (configuredWs) {
+    return `${configuredWs.replace(/\/+$/, "")}/ws/game/${encodeURIComponent(code)}${qs}`;
+  }
+  const apiBase = getApiBase();
+  if (apiBase) {
+    return `${apiBase.replace(/^http/, "ws")}/ws/game/${encodeURIComponent(code)}${qs}`;
+  }
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/ws/game/${encodeURIComponent(code)}${qs}`;
+  }
+  return `ws://127.0.0.1:8080/ws/game/${encodeURIComponent(code)}${qs}`;
+}
+
+export async function createLiveGame(payload: {
+  initialMs: number;
+  incrementMs: number;
+  color: "white" | "black" | "random";
+  playerName?: string;
+}): Promise<CreateGameResponse> {
+  const res = await fetch(`${getApiBase()}/api/v1/games`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Create game failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function joinLiveGame(
+  code: string,
+  payload: { playerToken?: string; playerName?: string }
+): Promise<JoinGameResponse> {
+  const res = await fetch(`${getApiBase()}/api/v1/games/${encodeURIComponent(code.trim().toUpperCase())}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Join game failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchLiveGame(code: string): Promise<GameRoomSnapshot> {
+  const res = await fetch(`${getApiBase()}/api/v1/games/${encodeURIComponent(code.trim().toUpperCase())}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error || `Game not found: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function authenticateTelegram(initData: string): Promise<{
+  authenticated: boolean;
+  token?: string;
+  user?: { id: number; first_name: string; username?: string };
+  account?: {
+    id: string;
+    authProvider: "telegram" | "local" | "guest";
+    externalId?: string;
+    username?: string;
+    displayName: string;
+    planTier: string;
+    createdAt: number;
+    updatedAt: number;
+  };
+  limits?: {
+    tier: string;
+    maxSavedGames: number;
+    maxStorageBytes: number;
+    maxAnalysisDepth: number;
+    maxMonthlyAnalyses: number;
+    maxPgnImportBytes: number;
+    advancedStatsEnabled: boolean;
+    aiAnalysisEnabled: boolean;
+  };
+}> {
+  const res = await fetch(`${getApiBase()}/api/v1/telegram/auth`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ initData }),
+  });
+  if (!res.ok) {
+    throw new Error(`Telegram auth failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export function formatScore(score?: EngineScore, outcome?: string): string {
+  if (outcome === "checkmate") {
+    return "#";
+  }
+  if (!score) {
+    return "0.00";
+  }
+  if (score.kind === "mate") {
+    if (score.value === 0) {
+      return "#";
+    }
+    return score.value > 0 ? `+M${score.value}` : `-M${Math.abs(score.value)}`;
+  }
+  const pawns = score.value / 100;
+  if (Math.abs(pawns) < 0.005) {
+    return "0.00";
+  }
+  return pawns > 0 ? `+${pawns.toFixed(2)}` : pawns.toFixed(2);
+}
+
+export function formatCompactEval(score?: EngineScore, outcome?: string): string {
+  if (outcome === "checkmate") {
+    return "#";
+  }
+  if (!score) {
+    return "0.0";
+  }
+  if (score.kind === "mate") {
+    if (score.value === 0) {
+      return "#";
+    }
+    return score.value > 0 ? `M${score.value}` : `-M${Math.abs(score.value)}`;
+  }
+  const pawns = score.value / 100;
+  const absVal = Math.abs(pawns);
+  if (absVal < 0.05) {
+    return "0.0";
+  }
+  if (absVal >= 10) {
+    return `${pawns > 0 ? "+" : "-"}${Math.min(99, absVal).toFixed(0)}`;
+  }
+  return `${pawns > 0 ? "+" : ""}${pawns.toFixed(1)}`;
+}
+
+export function formatCompactNumber(value: number): string {
+  if (value >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(2)}M`;
+  }
+  if (value >= 1_000) {
+    return `${(value / 1_000).toFixed(0)}k`;
+  }
+  return String(value);
+}
