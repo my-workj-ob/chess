@@ -77,7 +77,7 @@ export function AppSidebar({
   }> = [
     { key: "play", label: lang === "uz" ? "O'ynash" : "Play", icon: Swords },
     { key: "analyze", label: lang === "uz" ? "Tahlil" : "Analyze", icon: BarChart3 },
-    { key: "coach", label: lang === "uz" ? "Shaxmat DNK" : "Chess DNA", icon: Brain },
+    { key: "coach", label: lang === "uz" ? "Shaxmat murabbiyi" : "Chess Coach", icon: Brain },
     { key: "library", label: lang === "uz" ? "O'yinlarim" : "My Games", icon: BookMarked },
   ];
 

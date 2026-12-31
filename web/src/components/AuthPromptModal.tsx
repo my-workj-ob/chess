@@ -40,12 +40,12 @@ export function AuthPromptModal({
 
   const copy = {
     dna_batch: {
-      titleUz: "10–20 ta o'yindan Shaxmat DNK tuzish",
-      titleEn: "Analyze 10–20 Games for Chess DNA",
+      titleUz: "10–20 ta o'yinni murabbiy tahlilidan o'tkazish",
+      titleEn: "Analyze 10–20 Games with Chess Coach",
       descUz:
-        "Mehmon sifatida 5 tagacha o'yinni sinab ko'rishingiz mumkin. 10–20 ta o'yinni tahlil qilish va Shaxmat DNK natijangizni doimiy saqlash uchun 10 soniyada bepul hisob oching.",
+        "Mehmon sifatida 5 tagacha o'yinni sinab ko'rishingiz mumkin. 10–20 ta o'yinni tahlil qilish va Shaxmat murabbiyi natijangizni doimiy saqlash uchun 10 soniyada bepul hisob oching.",
       descEn:
-        "Guests can try up to 5 games. Create a free account in 10 seconds to analyze 10–20 games and keep your Personal Chess DNA permanently.",
+        "Guests can try up to 5 games. Create a free account in 10 seconds to analyze 10–20 games and keep your Chess Coach report permanently.",
     },
     library: {
       titleUz: "Shaxsiy o'yinlar kutubxonasi",
@@ -69,12 +69,12 @@ export function AuthPromptModal({
     lang === "uz"
       ? [
           "300 Elo boshlang'ich reyting va jonli xonalar",
-          "Cheksiz Shaxsiy Shaxmat DNK va xatolar mashqlari",
+          "Cheksiz Shaxmat murabbiyi va xatolar mashqlari",
           "O'yinlar va tahlillarni bulutda doimiy saqlash",
         ]
       : [
           "300 Elo starting rating and rated live rooms",
-          "Full Personal Chess DNA & custom blunder puzzles",
+          "Full Personal Chess Coach & custom blunder puzzles",
           "Permanent cloud sync for games and analyses",
         ];
 

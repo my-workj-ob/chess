@@ -21,11 +21,11 @@ const SITE_URL = "https://mirachess.online";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "MiraChess — Bepul Shaxmat Tahlili, Shaxmat DNK va Onlayn O'yin | Chess.com & Lichess Muqobili",
+    default: "MiraChess — Bepul Shaxmat Tahlili, Shaxmat Murabbiyi va Onlayn O'yin | Chess.com & Lichess Muqobili",
     template: "%s | MiraChess",
   },
   description:
-    "MiraChess — Stockfish 19 bilan bepul shaxmat tahlili, Chess.com va Lichess o'yinlarini 1 bosishda tekshirish, Shaxsiy Shaxmat DNK, o'z xatolaringizdan mashqlar va Telegram'da jonli shaxmat o'ynash platformasi.",
+    "MiraChess — Stockfish 19 bilan bepul shaxmat tahlili, Chess.com va Lichess o'yinlarini 1 bosishda tekshirish, Shaxmat murabbiyi, o'z xatolaringizdan mashqlar va Telegram'da jonli shaxmat o'ynash platformasi.",
   keywords: [
     "MiraChess",
     "shaxmat",
@@ -38,7 +38,7 @@ export const metadata: Metadata = {
     "Lichess alternative",
     "Stockfish 19",
     "shaxmat murabbiy",
-    "shaxmat DNK",
+    "shaxmat murabbiyi",
     "shaxmat mashqlar",
     "Telegram shaxmat bot",
     "mirachess.online",
@@ -63,9 +63,9 @@ export const metadata: Metadata = {
     siteName: "MiraChess",
     locale: "uz_UZ",
     alternateLocale: ["en_US", "ru_RU"],
-    title: "MiraChess — Bepul Shaxmat Tahlili, Shaxmat DNK va Onlayn Shaxmat",
+    title: "MiraChess — Bepul Shaxmat Tahlili, Shaxmat Murabbiyi va Onlayn Shaxmat",
     description:
-      "Chess.com va Lichess o'yinlaringizni Stockfish 19 bilan bepul tahlil qiling, Shaxsiy Shaxmat DNK va xatolaringizdan mashqlar yarating hamda do'stlar bilan jonli shaxmat o'ynang.",
+      "Chess.com va Lichess o'yinlaringizni Stockfish 19 bilan bepul tahlil qiling, Shaxmat murabbiyi yordamida zaif tomonlaringizni toping va xatolaringizdan mashqlar yarating.",
     images: [
       {
         url: "/logo.jpg",
@@ -77,9 +77,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "MiraChess — Free Chess Analysis, Personal Chess DNA & Live Play",
+    title: "MiraChess — Free Chess Analysis, Personal Chess Coach & Live Play",
     description:
-      "Analyze Chess.com & Lichess games for free with Stockfish 19, discover your Personal Chess DNA, train on your own blunders, and play live on Web & Telegram.",
+      "Analyze Chess.com & Lichess games for free with Stockfish 19, get Personal Chess Coach insights, train on your own blunders, and play live on Web & Telegram.",
     images: ["/logo.jpg"],
   },
   robots: {
@@ -125,11 +125,11 @@ const JSON_LD = {
         priceCurrency: "USD",
       },
       description:
-        "Free Stockfish 19 chess analysis platform, Chess.com & Lichess game review alternative, Personal Chess DNA weakness radar, and interactive blunder trainer.",
+        "Free Stockfish 19 chess analysis platform, Chess.com & Lichess game review alternative, Personal Chess Coach weakness radar, and interactive blunder trainer.",
       featureList: [
         "Free Stockfish 19 live chess analysis and full game review",
         "1-click Chess.com and Lichess game import and batch analysis",
-        "Personal Chess DNA across opening, middlegame, and endgame",
+        "Personal Chess Coach analysis across opening, middlegame, and endgame",
         "Interactive Personal Blunder Trainer built from your own games",
         "Low-latency live multiplayer chess rooms and Telegram Mini App",
       ],
@@ -142,7 +142,7 @@ const JSON_LD = {
           name: "Chess.com va Lichess o'yinlarini MiraChess'da bepul tahlil qilish mumkinmi?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "Ha. MiraChess'da Chess.com yoki Lichess foydalanuvchi nomingizni kiritib, oxirgi o'yinlaringizni Stockfish 19 yordamida bepul tahlil qilishingiz va Shaxsiy Shaxmat DNK hisobotingizni olishingiz mumkin.",
+            text: "Ha. MiraChess'da Chess.com yoki Lichess foydalanuvchi nomingizni kiritib, oxirgi o'yinlaringizni Stockfish 19 yordamida bepul tahlil qilishingiz va Shaxmat murabbiyi hisobotingizni olishingiz mumkin.",
           },
         },
         {
@@ -150,7 +150,7 @@ const JSON_LD = {
           name: "MiraChess Chess.com va Lichess'dan nimasi bilan farq qiladi?",
           acceptedAnswer: {
             "@type": "Answer",
-            text: "MiraChess har bir yurishni tushunarli o'zbek va ingliz tilida izohlaydi, oxirgi 5-20 ta o'yiningiz asosida Shaxsiy Shaxmat DNK tuzadi, aynan o'zingiz qilgan xatolardan interaktiv mashqlar yaratadi hamda Telegram ichida to'g'ridan-to'g'ri ishlaydi.",
+            text: "MiraChess har bir yurishni tushunarli o'zbek va ingliz tilida izohlaydi, oxirgi 5-20 ta o'yiningiz asosida Shaxmat murabbiyi hisobotini tuzadi, aynan o'zingiz qilgan xatolardan interaktiv mashqlar yaratadi hamda Telegram ichida to'g'ridan-to'g'ri ishlaydi.",
           },
         },
       ],

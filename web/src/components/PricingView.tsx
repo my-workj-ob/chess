@@ -32,7 +32,7 @@ export function PricingView({ lang }: PricingViewProps) {
               "Cheksiz jonli o'yinlar va do'stlar bilan xonalar",
               "Stockfish 19 bilan real vaqt tahlili",
               "Chess.com va Lichess o'yinlarini 1 bosishda yuklash",
-              "Shaxsiy Shaxmat DNK va xatolar mashqlari",
+              "Shaxmat murabbiyi va xatolar mashqlari",
               "Telegram Mini App va @mirachess_bot integratsiyasi",
             ],
           },
@@ -41,13 +41,13 @@ export function PricingView({ lang }: PricingViewProps) {
             name: "MiraChess Pro",
             price: "Tez kunda",
             period: "",
-            desc: "Jiddiy shaxmatchilar uchun chuqur tahlil va cheksiz Shaxmat DNK.",
+            desc: "Jiddiy shaxmatchilar uchun chuqur tahlil va cheksiz Shaxmat murabbiyi.",
             badge: "Eng ommabop",
             highlighted: true,
             features: [
               "Bepul tarifdagi barcha imkoniyatlar",
               "Chuqur (Depth 22+) tezkor bulutli tahlil",
-              "50–100 ta o'yin bo'yicha to'liq Shaxmat DNK tahlili",
+              "50–100 ta o'yin bo'yicha to'liq Shaxmat murabbiyi tahlili",
               "Cheksiz shaxsiy xato mashqlari va takrorlash jadvali",
               "Tahlil tayyor bo'lganda Telegramga avtomatik xabar",
             ],
@@ -82,7 +82,7 @@ export function PricingView({ lang }: PricingViewProps) {
               "Unlimited live games and friend rooms",
               "Real-time Stockfish 19 position analysis",
               "1-click Chess.com & Lichess game import",
-              "Personal Chess DNA & blunder puzzles",
+              "Personal Chess Coach & blunder puzzles",
               "Telegram Mini App & @mirachess_bot notifications",
             ],
           },
@@ -91,13 +91,13 @@ export function PricingView({ lang }: PricingViewProps) {
             name: "MiraChess Pro",
             price: "Coming soon",
             period: "",
-            desc: "Deep cloud analysis and unlimited Chess DNA for serious players.",
+            desc: "Deep cloud analysis and unlimited Chess Coach for serious players.",
             badge: "Most popular",
             highlighted: true,
             features: [
               "Everything in Free",
               "Deep (Depth 22+) priority cloud analysis",
-              "50–100 game deep Personal Chess DNA reports",
+              "50–100 game deep Personal Chess Coach reports",
               "Unlimited personalized blunder trainer & spaced repetition",
               "Instant Telegram notification when background reviews finish",
             ],
@@ -257,8 +257,8 @@ export function PricingView({ lang }: PricingViewProps) {
 
             <div className="text-xs text-[#64748B] px-1">
               {lang === "uz"
-                ? "Tez kunda — hozircha barcha tahlil va Shaxmat DNK imkoniyatlaridan bepul foydalanishingiz mumkin."
-                : "Coming soon — all analysis and Chess DNA features are free to try right now."}
+                ? "Tez kunda — hozircha barcha tahlil va Shaxmat murabbiyi imkoniyatlaridan bepul foydalanishingiz mumkin."
+                : "Coming soon — all analysis and Chess Coach features are free to try right now."}
             </div>
           </div>
 

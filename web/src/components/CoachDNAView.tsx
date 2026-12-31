@@ -565,14 +565,14 @@ export function CoachDNAView({
             <Globe className="w-3.5 h-3.5 text-[#10B981]" />
             <span>
               {lang === "uz"
-                ? "Oxirgi 5–20 ta o'yiningizdan avtomatik Shaxmat DNK yaratish"
-                : "Auto-build Chess DNA from your last 5–20 games"}
+                ? "Oxirgi 5–20 ta o'yiningizni avtomatik murabbiy tahlilidan o'tkazish"
+                : "Auto-analyze your last 5–20 games with Chess Coach"}
             </span>
           </div>
           <p className="text-[11px] text-[#94A3B8] mt-0.5">
             {lang === "uz"
-              ? "Chess.com yoki Lichess nikingizni kiriting — tizim oxirgi o'yinlaringizni ketma-ket tahlil qilib DNK va shaxsiy mashqlaringizni tuzadi."
-              : "Enter your Chess.com or Lichess username — we analyze your recent games in batch and build your DNA & puzzles live."}
+              ? "Chess.com yoki Lichess nikingizni kiriting — murabbiy oxirgi o'yinlaringizni ketma-ket tahlil qilib hisobot va shaxsiy mashqlaringizni tuzadi."
+              : "Enter your Chess.com or Lichess username — your coach analyzes your recent games in batch and builds your report & puzzles live."}
           </p>
         </div>
       </div>
@@ -634,7 +634,7 @@ export function CoachDNAView({
             className="h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>{lang === "uz" ? "DNK yaratish" : "Build DNA"}</span>
+            <span>{lang === "uz" ? "Tahlilni boshlash" : "Start Coaching"}</span>
           </button>
         )}
       </div>
@@ -674,7 +674,7 @@ export function CoachDNAView({
       <div className="flex-1 min-h-0 flex items-center justify-center p-6">
         <div className="flex items-center gap-2.5 text-xs text-[#94A3B8]">
           <Loader2 className="w-4 h-4 text-[#10B981] animate-spin" />
-          <span>{lang === "uz" ? "Shaxsiy Shaxmat DNK hisoblanmoqda..." : "Building your Chess DNA..."}</span>
+          <span>{lang === "uz" ? "Shaxmat murabbiyi hisoboti tayyorlanmoqda..." : "Building your Chess Coach report..."}</span>
         </div>
       </div>
     );
@@ -691,7 +691,7 @@ export function CoachDNAView({
               </div>
               <div className="space-y-1.5">
                 <h1 className="text-lg sm:text-xl font-semibold text-[#F8FAFC]">
-                  {lang === "uz" ? "Shaxsiy Shaxmat DNK & Xatolar Murabbiyi" : "Personal Chess DNA & Blunder Trainer"}
+                  {lang === "uz" ? "Shaxmat Murabbiyi & Xatolar Mashqi" : "Personal Chess Coach & Blunder Trainer"}
                 </h1>
                 <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed max-w-xl">
                   {lang === "uz"
@@ -788,7 +788,7 @@ export function CoachDNAView({
                   : "text-[#94A3B8] hover:text-[#F1F5F9]"
               }`}
             >
-              {lang === "uz" ? "Shaxmat DNK" : "Chess DNA"}
+              {lang === "uz" ? "Umumiy hisobot" : "Coach Report"}
             </button>
             <button
               type="button"

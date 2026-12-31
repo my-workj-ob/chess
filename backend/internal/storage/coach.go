@@ -340,7 +340,7 @@ func (s *Store) GetUserCoachDNA(ctx context.Context, ownerID string) (*CoachDNAR
 
 func buildCoachDNAInsight(r *CoachDNAReport) (string, string) {
 	if r.GamesAnalyzed == 0 {
-		return "Shaxsiy Shaxmat DNK va mashqlaringizni yaratish uchun kamida 1 ta o'yiningizni tahlil qiling.", "Analyze at least 1 game to generate your Personal Chess DNA and custom blunder puzzles."
+		return "Shaxsiy Shaxmat murabbiyi hisoboti va mashqlaringizni yaratish uchun kamida 1 ta o'yiningizni tahlil qiling.", "Analyze at least 1 game to generate your Personal Chess Coach report and custom blunder puzzles."
 	}
 	phaseLabelUZ := map[string]string{
 		"opening":    "debyutda",
@@ -365,8 +365,8 @@ func buildCoachDNAInsight(r *CoachDNAReport) (string, string) {
 		return "Asosiy o'sish nuqtangiz " + wUZ + " — real o'yinlaringizdan " + itoa(len(r.Puzzles)) + " ta shaxsiy xato mashqi tayyorlandi. Ularni qayta yechib eng ko'p takrorlanadigan xatolaringizni yo'qoting.",
 			"Your biggest growth area is " + wEN + " — we extracted " + itoa(len(r.Puzzles)) + " personalized puzzles from your real games. Replay them to eliminate recurring mistakes."
 	}
-	return "Ajoyib barqarorlik! O'yinlaringizda o'rtacha aniqlik yuqori. Yangi o'yinlar tahlil qilganingiz sari Shaxsiy DNK yanada chuqurlashadi.",
-		"Great consistency! Your average accuracy is strong. Analyze more games to deepen your Personal Chess DNA."
+	return "Ajoyib barqarorlik! O'yinlaringizda o'rtacha aniqlik yuqori. Yangi o'yinlar tahlil qilganingiz sari murabbiy hisobotingiz yanada aniqlashadi.",
+		"Great consistency! Your average accuracy is strong. Analyze more games to deepen your Personal Chess Coach report."
 }
 
 func itoa(n int) string {
