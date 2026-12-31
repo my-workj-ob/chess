@@ -166,3 +166,16 @@ func (s *Server) handleRecordAnalyticsEvent(w http.ResponseWriter, r *http.Reque
 		"trafficClass": meta.TrafficClass,
 	})
 }
+
+func (s *Server) handleCoachDNA(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireUser(w, r)
+	if !ok {
+		return
+	}
+	report, err := s.store.GetUserCoachDNA(r.Context(), user.ID)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to build chess dna"})
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}

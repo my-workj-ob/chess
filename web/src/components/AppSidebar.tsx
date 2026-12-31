@@ -4,6 +4,7 @@ import React, { useEffect } from "react";
 import {
   BarChart3,
   BookMarked,
+  Brain,
   Compass,
   Download,
   PanelLeftClose,
@@ -15,7 +16,7 @@ import {
 } from "lucide-react";
 import type { Language } from "@/lib/types";
 
-export type WorkbenchMode = "play" | "analyze" | "library" | "import" | "settings";
+export type WorkbenchMode = "play" | "analyze" | "library" | "coach" | "import" | "settings";
 
 interface AppSidebarProps {
   mode: WorkbenchMode;
@@ -67,12 +68,13 @@ export function AppSidebar({
   }, [mobileOpen, onCloseMobile]);
 
   const primaryItems: Array<{
-    key: "play" | "analyze" | "library";
+    key: WorkbenchMode;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { key: "play", label: lang === "uz" ? "O'ynash" : "Play", icon: Swords },
     { key: "analyze", label: lang === "uz" ? "Tahlil" : "Analyze", icon: BarChart3 },
+    { key: "coach", label: lang === "uz" ? "Shaxmat DNK" : "Chess DNA", icon: Brain },
     { key: "library", label: lang === "uz" ? "O'yinlarim" : "My Games", icon: BookMarked },
   ];
 

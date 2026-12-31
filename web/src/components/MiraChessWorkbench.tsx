@@ -31,6 +31,7 @@ import {
 import { AccountModal } from "@/components/AccountModal";
 import { AppSidebar, type WorkbenchMode } from "@/components/AppSidebar";
 import { BoardViewport, type BoardArrow, type BoardMoveBadge } from "@/components/BoardViewport";
+import { CoachDNAView } from "@/components/CoachDNAView";
 import { EngineLinesPanel } from "@/components/EngineLinesPanel";
 import { EvalBar } from "@/components/EvalBar";
 import { EvalGraph } from "@/components/EvalGraph";
@@ -158,9 +159,11 @@ export function MiraChessWorkbench({
             ? "/analyze"
             : nextMode === "library"
               ? "/games"
-              : nextMode === "import"
-                ? "/import"
-                : "/settings";
+              : nextMode === "coach"
+                ? "/coach"
+                : nextMode === "import"
+                  ? "/import"
+                  : "/settings";
       const currentFull = window.location.pathname + window.location.search;
       if (currentFull !== targetPath) {
         try {
@@ -182,6 +185,8 @@ export function MiraChessWorkbench({
         setMode("analyze");
       } else if (path.startsWith("/games")) {
         setMode("library");
+      } else if (path.startsWith("/coach")) {
+        setMode("coach");
       } else if (path.startsWith("/import")) {
         setMode("import");
       } else if (path.startsWith("/settings")) {
@@ -1124,7 +1129,14 @@ export function MiraChessWorkbench({
           }}
         />
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
-      {mode === "import" ? (
+      {mode === "coach" ? (
+        <CoachDNAView
+          lang={lang}
+          userId={sync.user?.id}
+          onGoImport={() => navigateMode("import")}
+          onGoAnalyze={() => navigateMode("analyze")}
+        />
+      ) : mode === "import" ? (
         <ImportView
           lang={lang}
           onAnalyzePgn={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}

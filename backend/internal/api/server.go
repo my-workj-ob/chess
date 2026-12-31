@@ -174,6 +174,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleAuthLogout)
 	s.mux.HandleFunc("GET /api/v1/library/games", s.handleListLibraryGames)
+	s.mux.HandleFunc("GET /api/v1/coach/dna", s.handleCoachDNA)
 	s.mux.HandleFunc("POST /api/v1/library/games", s.handleCreateLibraryGame)
 	s.mux.HandleFunc("GET /api/v1/library/games/{id}", s.handleGetLibraryGame)
 	s.mux.HandleFunc("PUT /api/v1/library/games/{id}", s.handleUpdateLibraryGame)

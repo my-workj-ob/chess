@@ -143,3 +143,79 @@ export async function verifyTurnstileToken(token: string): Promise<boolean> {
     return false;
   }
 }
+
+export interface PhaseDNA {
+  phase: "opening" | "middlegame" | "endgame" | string;
+  moves: number;
+  accuracy: number;
+  blunders: number;
+  mistakes: number;
+  inaccuracy: number;
+}
+
+export interface OpeningDNA {
+  eco: string;
+  name: string;
+  games: number;
+  accuracy: number;
+  blunders: number;
+}
+
+export interface AccuracyPoint {
+  gameId: string;
+  title: string;
+  accuracy: number;
+  blunders: number;
+  createdAt: number;
+}
+
+export interface PersonalPuzzle {
+  id: string;
+  gameId: string;
+  gameTitle: string;
+  ply: number;
+  moveNum: number;
+  side: "w" | "b" | string;
+  beforeFen: string;
+  playedUci: string;
+  playedSan: string;
+  bestMoveUci: string;
+  bestMoveSan: string;
+  bestLineSan?: string[];
+  swingPct: number;
+  category: string;
+  phase: string;
+  openingName?: string;
+  summaryUz: string;
+  summaryEn: string;
+}
+
+export interface CoachDNAReport {
+  gamesAnalyzed: number;
+  totalMoves: number;
+  avgAccuracy: number;
+  totalBrilliants: number;
+  totalBest: number;
+  totalMistakes: number;
+  totalBlunders: number;
+  weakestPhase: string;
+  strongestPhase: string;
+  insightUz: string;
+  insightEn: string;
+  phases: PhaseDNA[];
+  openings: OpeningDNA[];
+  trend: AccuracyPoint[];
+  puzzles: PersonalPuzzle[];
+}
+
+export async function fetchCoachDNA(): Promise<CoachDNAReport | null> {
+  const res = await fetch(`${getApiBase()}/api/v1/coach/dna`, {
+    headers: authHeaders(),
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    return null;
+  }
+  return res.json();
+}
