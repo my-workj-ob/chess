@@ -343,10 +343,10 @@ export default function AdminDashboardPage() {
         <div className="flex flex-col items-center gap-6">
           <Link
             href="/"
-            className="w-9 h-9 rounded-lg bg-[#A3E635]/15 border border-[#A3E635]/35 flex items-center justify-center text-[#A3E635] font-bold text-sm"
+            className="w-9 h-9 rounded-lg overflow-hidden border border-[#2A2D35] flex items-center justify-center"
             title="MiraChess"
           >
-            M
+            <img src="/logo.jpg" alt="MiraChess" width={36} height={36} className="w-full h-full object-cover" />
           </Link>
           <nav className="flex flex-col items-center gap-2">
             {navItems.map((item) => {

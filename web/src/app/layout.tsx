@@ -52,6 +52,11 @@ export const metadata: Metadata = {
   alternates: {
     canonical: SITE_URL,
   },
+  icons: {
+    icon: "/logo.jpg",
+    apple: "/logo.jpg",
+    shortcut: "/logo.jpg",
+  },
   openGraph: {
     type: "website",
     url: SITE_URL,
@@ -61,12 +66,21 @@ export const metadata: Metadata = {
     title: "MiraChess — Bepul Shaxmat Tahlili, Shaxmat DNK va Onlayn Shaxmat",
     description:
       "Chess.com va Lichess o'yinlaringizni Stockfish 19 bilan bepul tahlil qiling, Shaxsiy Shaxmat DNK va xatolaringizdan mashqlar yarating hamda do'stlar bilan jonli shaxmat o'ynang.",
+    images: [
+      {
+        url: "/logo.jpg",
+        width: 1024,
+        height: 1024,
+        alt: "MiraChess Logo",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
     title: "MiraChess — Free Chess Analysis, Personal Chess DNA & Live Play",
     description:
       "Analyze Chess.com & Lichess games for free with Stockfish 19, discover your Personal Chess DNA, train on your own blunders, and play live on Web & Telegram.",
+    images: ["/logo.jpg"],
   },
   robots: {
     index: true,

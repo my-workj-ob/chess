@@ -56,7 +56,13 @@ export function OnboardingView({ lang, onContinue, onToggleLang }: OnboardingVie
     <div className="fixed inset-0 z-50 bg-[#0B0E13] text-[#E2E8F0] overflow-y-auto flex flex-col">
       <div className="max-w-[920px] w-full mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
+          <img
+            src="/logo.jpg"
+            alt="MiraChess"
+            width={28}
+            height={28}
+            className="w-7 h-7 rounded-md object-cover"
+          />
           <span className="text-sm font-semibold text-[#F8FAFC] tracking-tight">MiraChess</span>
         </div>
         <button

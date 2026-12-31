@@ -894,10 +894,20 @@ export function MiraChessWorkbench({
               <Menu className="w-4 h-4" />
             </button>
 
-            <div className="hidden sm:flex items-center gap-1.5 shrink-0">
-              <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
+            <button
+              type="button"
+              onClick={() => navigateMode("play")}
+              className="hidden sm:flex items-center gap-2 shrink-0 cursor-pointer"
+            >
+              <img
+                src="/logo.jpg"
+                alt="MiraChess"
+                width={26}
+                height={26}
+                className="w-[26px] h-[26px] rounded-md object-cover"
+              />
               <span className="font-semibold text-sm tracking-tight text-[#F8FAFC]">MiraChess</span>
-            </div>
+            </button>
 
             <div className="inline-flex md:hidden items-center p-0.5 rounded-md border border-[#232B38] bg-[#0B0E13] shrink-0">
               <button

@@ -268,7 +268,13 @@ export function AppSidebar({
           >
             <div className="h-12 px-3.5 border-b border-[#1D2431] flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
+                <img
+                  src="/logo.jpg"
+                  alt="MiraChess"
+                  width={24}
+                  height={24}
+                  className="w-6 h-6 rounded-md object-cover"
+                />
                 <span className="text-sm font-semibold text-[#F8FAFC]">MiraChess</span>
               </div>
               <button
