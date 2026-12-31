@@ -275,7 +275,7 @@ func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, dis
 	var bannedInt int
 	var statusVal string
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, elo, games_played, wins, losses, draws, role, is_banned, COALESCE(status, 'active'), created_at, updated_at
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, elo, games_played, wins, losses, draws, role, is_banned, COALESCE(account_status, 'active'), created_at, updated_at
 		 FROM users WHERE auth_provider = 'telegram' AND external_id = ?`),
 		extID,
 	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &statusVal, &u.CreatedAt, &u.UpdatedAt)

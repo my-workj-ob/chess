@@ -236,7 +236,10 @@ func adaptMigrationSQL(raw string, isPostgres bool) string {
 	if !isPostgres {
 		return raw
 	}
-	return strings.ReplaceAll(raw, " BLOB ", " BYTEA ")
+	out := strings.ReplaceAll(raw, " BLOB ", " BYTEA ")
+	out = strings.ReplaceAll(out, " BLOB,", " BYTEA,")
+	out = strings.ReplaceAll(out, " BLOB\n", " BYTEA\n")
+	return out
 }
 
 func runMigrations(db *sql.DB, isPostgres bool) error {
