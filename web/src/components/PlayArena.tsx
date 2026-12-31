@@ -5,20 +5,29 @@ import { Chess, type Color, type Square } from "chess.js";
 import {
   BarChart3,
   Check,
+  Clock,
   Copy,
   Flag,
   FlipVertical2,
   Handshake,
   LogOut,
+  Radio,
   RotateCcw,
   Send,
   Swords,
   Users,
   Wifi,
 } from "lucide-react";
-import { createLiveGame, getGameWebSocketURL, joinLiveGame } from "@/lib/api";
+import {
+  cancelLiveGame,
+  createLiveGame,
+  fetchOpenLiveGames,
+  getGameWebSocketURL,
+  getLobbyWebSocketURL,
+  joinLiveGame,
+} from "@/lib/api";
 import { DICTIONARY } from "@/lib/i18n";
-import type { GameRoomSnapshot, Language } from "@/lib/types";
+import type { GameRoomSnapshot, Language, LobbyRoomEntry } from "@/lib/types";
 import { BoardViewport } from "./BoardViewport";
 import { getTelegramDisplayName, shareViaTelegram, triggerHaptic } from "./TelegramBridge";
 
@@ -106,6 +115,8 @@ export function PlayArena({
   const [manualFlip, setManualFlip] = useState<boolean>(false);
   const [clockNow, setClockNow] = useState<number>(Date.now());
   const [syncedAt, setSyncedAt] = useState<number>(Date.now());
+  const [openRooms, setOpenRooms] = useState<Array<LobbyRoomEntry & { closing?: boolean }>>([]);
+  const [lobbyOnline, setLobbyOnline] = useState<boolean>(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const autoJoinedRef = useRef<string>("");
@@ -122,6 +133,85 @@ export function PlayArena({
       setPlayerName((prev) => prev || tgName);
     }
   }, []);
+
+  useEffect(() => {
+    if (roomState) {
+      return;
+    }
+    let stopped = false;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    fetchOpenLiveGames()
+      .then((list) => {
+        if (!stopped) {
+          setOpenRooms(list);
+        }
+      })
+      .catch(() => {});
+
+    const connectLobby = () => {
+      if (stopped) {
+        return;
+      }
+      try {
+        ws = new WebSocket(getLobbyWebSocketURL());
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        if (!stopped) {
+          setLobbyOnline(true);
+        }
+      };
+      ws.onmessage = (event) => {
+        if (stopped) {
+          return;
+        }
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "snapshot" && Array.isArray(msg.rooms)) {
+            setOpenRooms(msg.rooms);
+            return;
+          }
+          if (msg.type === "open" && msg.room) {
+            const incoming = msg.room as LobbyRoomEntry;
+            setOpenRooms((prev) => {
+              const filtered = prev.filter((r) => r.code !== incoming.code);
+              return [incoming, ...filtered];
+            });
+            return;
+          }
+          if (msg.type === "closed" && typeof msg.code === "string") {
+            const closedCode = msg.code;
+            setOpenRooms((prev) =>
+              prev.map((r) => (r.code === closedCode ? { ...r, closing: true } : r))
+            );
+            window.setTimeout(() => {
+              if (!stopped) {
+                setOpenRooms((prev) => prev.filter((r) => r.code !== closedCode));
+              }
+            }, 280);
+          }
+        } catch {}
+      };
+      ws.onclose = () => {
+        if (!stopped) {
+          setLobbyOnline(false);
+          reconnectTimer = window.setTimeout(connectLobby, 2500);
+        }
+      };
+    };
+
+    connectLobby();
+    return () => {
+      stopped = true;
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+      }
+      ws?.close();
+    };
+  }, [roomState]);
 
   const enterRoom = useCallback(
     async (code: string, explicitToken?: string) => {
@@ -292,6 +382,9 @@ export function PlayArena({
   };
 
   const handleLeaveRoom = () => {
+    if (roomState?.status === "waiting" && roomCode && playerToken) {
+      void cancelLiveGame(roomCode, playerToken);
+    }
     wsRef.current?.close();
     wsRef.current = null;
     setRoomCode("");
@@ -451,7 +544,8 @@ export function PlayArena({
   if (!roomState) {
     return (
       <div className="flex-1 overflow-y-auto">
-      <div className="max-w-[540px] mx-auto w-full px-3 py-4 sm:py-8 space-y-4">
+      <div className="max-w-[1040px] mx-auto w-full px-3 py-4 sm:py-6 grid grid-cols-1 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] gap-4 items-start">
+      <div className="space-y-4">
         <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center shrink-0">
@@ -561,6 +655,100 @@ export function PlayArena({
           </div>
         )}
       </div>
+
+      <section className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Radio className={`w-4 h-4 ${lobbyOnline ? "text-[#10B981]" : "text-[#64748B]"}`} />
+            <h2 className="text-sm font-semibold text-[#F8FAFC]">
+              {lang === "uz" ? "Ochiq o'yinlar" : "Open Games"}
+            </h2>
+            <span className="px-1.5 py-0.5 rounded-full bg-[#1A2230] font-mono text-[11px] font-semibold text-[#CBD5E1]">
+              {openRooms.filter((r) => !r.closing).length}
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-[#94A3B8]">
+            <span className={`w-1.5 h-1.5 rounded-full ${lobbyOnline ? "bg-[#10B981]" : "bg-[#64748B]"}`} />
+            {lang === "uz" ? "Jonli" : "Live"}
+          </span>
+        </div>
+
+        {openRooms.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-[#242D3D] bg-[#0E1219] py-8 px-4 text-center space-y-1.5">
+            <div className="text-xs font-medium text-[#CBD5E1]">
+              {lang === "uz"
+                ? "Hozircha ochiq xona yo'q"
+                : "No open rooms right now"}
+            </div>
+            <p className="text-[11px] text-[#64748B] max-w-xs mx-auto leading-relaxed">
+              {lang === "uz"
+                ? "Yangi o'yin yarating — u shu yerda boshqa o'yinchilarga darhol ko'rinadi va kimdir qo'shilganda avtomatik yopiladi."
+                : "Create a room and it appears here instantly for other players until someone joins."}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+            {openRooms.map((rm) => (
+              <div
+                key={rm.code}
+                className={`overflow-hidden transition-all duration-300 ease-out ${
+                  rm.closing
+                    ? "max-h-0 opacity-0 -translate-y-1 pointer-events-none"
+                    : "max-h-24 opacity-100 translate-y-0"
+                }`}
+              >
+                <div className="rounded-lg border border-[#232C3C] bg-[#151B25] hover:border-[#10B981]/45 px-3 py-2.5 flex items-center justify-between gap-2.5 transition-colors">
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <span
+                      className={`w-3 h-3 rounded-full border shrink-0 ${
+                        rm.creatorSide === "white"
+                          ? "bg-[#F8FAFC] border-[#94A3B8]"
+                          : "bg-[#11151C] border-[#64748B]"
+                      }`}
+                      title={rm.creatorSide === "white" ? t.sideWhite : t.sideBlack}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-semibold text-[#F8FAFC] truncate">
+                          {rm.creatorName}
+                        </span>
+                        {typeof rm.creatorElo === "number" && (
+                          <span className="px-1.5 py-0.2 rounded bg-[#10B981]/15 border border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#34D399] shrink-0">
+                            {rm.creatorElo}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#94A3B8]">
+                        <span className="inline-flex items-center gap-1 font-mono text-[#CBD5E1]">
+                          <Clock className="w-3 h-3 text-[#64748B]" />
+                          {rm.timeLabel}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#64748B]">#{rm.code}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {rm.closing ? (
+                    <span className="px-2 py-1 rounded bg-[#1E2736] text-[10px] font-medium text-[#94A3B8] shrink-0">
+                      {lang === "uz" ? "Band qilindi" : "Taken"}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void enterRoom(rm.code)}
+                      className="h-8 px-3 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-45 text-[#052E16] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                    >
+                      {lang === "uz" ? "Qo'shilish" : "Join"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      </div>
       </div>
     );
   }
@@ -608,6 +796,11 @@ export function PlayArena({
             <span className="text-xs font-medium text-[#F1F5F9] truncate">
               {topSeat?.name || t.waitingOpponent}
             </span>
+            {typeof topSeat?.elo === "number" && (
+              <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-[#1A2230] text-[#94A3B8] shrink-0">
+                {topSeat.elo}
+              </span>
+            )}
             {topActive && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#10B981]/15 text-[#34D399] font-medium shrink-0">
                 {myColor === topColor ? t.yourTurn : t.opponentTurn}
@@ -653,6 +846,11 @@ export function PlayArena({
             <span className="text-xs font-medium text-[#F1F5F9] truncate">
               {bottomSeat?.name || (bottomColor === "w" ? t.sideWhite : t.sideBlack)}
             </span>
+            {typeof bottomSeat?.elo === "number" && (
+              <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-[#1A2230] text-[#94A3B8] shrink-0">
+                {bottomSeat.elo}
+              </span>
+            )}
             {myRole === "spectator" && (
               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#1E2736] text-[#94A3B8]">
                 {t.spectatorLabel}

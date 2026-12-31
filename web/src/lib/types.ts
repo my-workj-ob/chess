@@ -232,7 +232,19 @@ export interface HealthResponse {
 
 export interface GameSeat {
   name: string;
+  elo?: number;
   connected: boolean;
+}
+
+export interface LobbyRoomEntry {
+  code: string;
+  creatorName: string;
+  creatorElo?: number;
+  creatorSide: "white" | "black";
+  initialMs: number;
+  incrementMs: number;
+  timeLabel: string;
+  createdAtMs: number;
 }
 
 export interface GameMoveRecord {

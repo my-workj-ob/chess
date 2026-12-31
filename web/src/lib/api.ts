@@ -7,9 +7,11 @@ import type {
   ImportedGame,
   ImportedGamesPage,
   JoinGameResponse,
+  LobbyRoomEntry,
   MetricsSnapshot,
   ReviewResponse,
 } from "./types";
+import { getStoredSessionToken } from "./libraryApi";
 
 function getApiBase(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE;
@@ -158,15 +160,57 @@ export function getGameWebSocketURL(code: string, token?: string, name?: string)
   return `ws://127.0.0.1:8080/ws/game/${encodeURIComponent(code)}${qs}`;
 }
 
+export function getLobbyWebSocketURL(): string {
+  const configuredWs = process.env.NEXT_PUBLIC_WS_BASE;
+  if (configuredWs) {
+    return `${configuredWs.replace(/\/+$/, "")}/ws/lobby`;
+  }
+  const apiBase = getApiBase();
+  if (apiBase) {
+    return `${apiBase.replace(/^http/, "ws")}/ws/lobby`;
+  }
+  if (typeof window !== "undefined") {
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${window.location.host}/ws/lobby`;
+  }
+  return "ws://127.0.0.1:8080/ws/lobby";
+}
+
+export async function fetchOpenLiveGames(): Promise<LobbyRoomEntry[]> {
+  const res = await fetch(`${getApiBase()}/api/v1/games/open`, { cache: "no-store" });
+  if (!res.ok) {
+    return [];
+  }
+  const data = await res.json().catch(() => ({}));
+  return Array.isArray(data.rooms) ? data.rooms : [];
+}
+
+export async function cancelLiveGame(code: string, playerToken: string): Promise<void> {
+  if (!code || !playerToken) {
+    return;
+  }
+  await fetch(`${getApiBase()}/api/v1/games/${encodeURIComponent(code.trim().toUpperCase())}/cancel`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ playerToken }),
+  }).catch(() => {});
+}
+
 export async function createLiveGame(payload: {
   initialMs: number;
   incrementMs: number;
   color: "white" | "black" | "random";
   playerName?: string;
 }): Promise<CreateGameResponse> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const tok = getStoredSessionToken();
+  if (tok) {
+    headers.Authorization = `Bearer ${tok}`;
+  }
   const res = await fetch(`${getApiBase()}/api/v1/games`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
+    credentials: "include",
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -180,9 +224,15 @@ export async function joinLiveGame(
   code: string,
   payload: { playerToken?: string; playerName?: string }
 ): Promise<JoinGameResponse> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const tok = getStoredSessionToken();
+  if (tok) {
+    headers.Authorization = `Bearer ${tok}`;
+  }
   const res = await fetch(`${getApiBase()}/api/v1/games/${encodeURIComponent(code.trim().toUpperCase())}/join`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
+    credentials: "include",
     body: JSON.stringify(payload),
   });
   if (!res.ok) {

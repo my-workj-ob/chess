@@ -49,6 +49,7 @@ type Config struct {
 	TelegramPollTimeout   time.Duration
 	KeepAliveURL          string
 	KeepAliveInterval     time.Duration
+	AdminKey              string
 }
 
 func Load() Config {
@@ -114,6 +115,7 @@ func Load() Config {
 		TelegramPollTimeout:   time.Duration(envInt("TELEGRAM_POLL_TIMEOUT_SEC", 25, 5, 50)) * time.Second,
 		KeepAliveURL:          envString("CHESSUZ_KEEPALIVE_URL", envString("RENDER_EXTERNAL_URL", "")),
 		KeepAliveInterval:     time.Duration(envInt("CHESSUZ_KEEPALIVE_INTERVAL_SEC", 600, 60, 1800)) * time.Second,
+		AdminKey:              envString("CHESSUZ_ADMIN_KEY", "chessuz-admin-2026"),
 	}
 }
 

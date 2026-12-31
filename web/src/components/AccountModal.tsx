@@ -102,9 +102,16 @@ export function AccountModal({
         {user && (
           <div className="rounded-lg border border-[#1F2735] bg-[#0F131A] p-3 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-[#F8FAFC] truncate">{user.displayName}</div>
-              <div className="text-[11px] text-[#94A3B8] flex items-center gap-1 mt-0.5">
-                <ShieldCheck className="w-3 h-3 text-[#10B981]" />
+              <div className="flex items-center gap-1.5 min-w-0">
+                <div className="text-xs font-semibold text-[#F8FAFC] truncate">{user.displayName}</div>
+                {typeof user.elo === "number" && (
+                  <span className="px-1.5 py-0.2 rounded bg-[#10B981]/15 border border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#34D399] shrink-0">
+                    {user.elo} Elo
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5 mt-0.5">
+                <ShieldCheck className="w-3 h-3 text-[#10B981] shrink-0" />
                 <span>
                   {user.authProvider === "telegram"
                     ? "Telegram"
@@ -114,6 +121,11 @@ export function AccountModal({
                         ? "Vaqtinchalik mehmon"
                         : "Guest session"}
                 </span>
+                {typeof user.elo === "number" && (
+                  <span className="font-mono text-[10px] text-[#64748B]">
+                    • {user.wins ?? 0}G / {user.draws ?? 0}D / {user.losses ?? 0}M
+                  </span>
+                )}
               </div>
             </div>
             {!isGuest && (
@@ -139,8 +151,8 @@ export function AccountModal({
           {isGuest && (
             <p className="text-xs text-[#94A3B8] leading-relaxed">
               {lang === "uz"
-                ? "Hisob ochsangiz, hozirgi barcha saqlangan o'yinlaringiz hisobingizga o'tadi va boshqa qurilmalarda ham ko'rinadi."
-                : "Create an account to keep your saved games synced across all your devices."}
+                ? "Ro'yxatdan o'tsangiz darhol 300 Elo boshlang'ich reyting beriladi va barcha o'yinlaringiz hisobingizda saqlanadi."
+                : "Sign up to receive a 300 Elo starting rating and keep all your saved games synced across devices."}
             </p>
           )}
 

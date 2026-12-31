@@ -26,10 +26,11 @@ import (
 )
 
 const (
-	sessionTTL        = 30 * 24 * time.Hour
-	sessionCacheTTL   = 3 * time.Minute
-	maxSessionCache   = 10000
-	passwordIterCount = 120000
+	sessionTTL           = 30 * 24 * time.Hour
+	sessionCacheTTL      = 3 * time.Minute
+	maxSessionCache      = 10000
+	passwordIterCount    = 120000
+	DefaultRegisteredElo = 300
 )
 
 type cachedSession struct {
@@ -222,12 +223,13 @@ func (s *Store) CreateGuestSession(ctx context.Context, displayName string) (*Au
 		AuthProvider: "guest",
 		DisplayName:  truncateRunes(name, 48),
 		PlanTier:     "free",
+		Role:         "user",
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
 	if _, err := s.db.ExecContext(ctx,
-		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-		 VALUES(?, ?, '', '', ?, '', ?, ?, ?)`),
+		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, elo, role, is_banned, created_at, updated_at)
+		 VALUES(?, ?, '', '', ?, '', ?, NULL, 'user', 0, ?, ?)`),
 		u.ID, u.AuthProvider, u.DisplayName, u.PlanTier, u.CreatedAt, u.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -251,35 +253,54 @@ func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, dis
 	now := time.Now().UnixMilli()
 
 	var u User
+	var eloVal sql.NullInt64
+	var bannedInt int
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, elo, games_played, wins, losses, draws, role, is_banned, created_at, updated_at
 		 FROM users WHERE auth_provider = 'telegram' AND external_id = ?`),
 		extID,
-	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &u.CreatedAt, &u.UpdatedAt)
 
 	if errors.Is(err, sql.ErrNoRows) {
+		startElo := DefaultRegisteredElo
 		u = User{
 			ID:           "usr_" + randomHex(12),
 			AuthProvider: "telegram",
 			ExternalID:   extID,
 			DisplayName:  name,
 			PlanTier:     "free",
+			Elo:          &startElo,
+			Role:         "user",
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
 		if _, insErr := s.db.ExecContext(ctx,
-			s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-			 VALUES(?, 'telegram', ?, '', ?, '', 'free', ?, ?)`),
-			u.ID, u.ExternalID, u.DisplayName, u.CreatedAt, u.UpdatedAt,
+			s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, elo, role, is_banned, created_at, updated_at)
+			 VALUES(?, 'telegram', ?, '', ?, '', 'free', ?, 'user', 0, ?, ?)`),
+			u.ID, u.ExternalID, u.DisplayName, startElo, u.CreatedAt, u.UpdatedAt,
 		); insErr != nil {
 			return nil, insErr
 		}
 	} else if err != nil {
 		return nil, err
-	} else if u.DisplayName != name {
-		u.DisplayName = name
-		u.UpdatedAt = now
-		_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`), name, now, u.ID)
+	} else {
+		u.IsBanned = bannedInt != 0
+		if u.IsBanned {
+			return nil, ErrForbidden
+		}
+		if eloVal.Valid {
+			v := int(eloVal.Int64)
+			u.Elo = &v
+		} else {
+			startElo := DefaultRegisteredElo
+			u.Elo = &startElo
+			_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE users SET elo = ?, updated_at = ? WHERE id = ?`), startElo, now, u.ID)
+		}
+		if u.DisplayName != name {
+			u.DisplayName = name
+			u.UpdatedAt = now
+			_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`), name, now, u.ID)
+		}
 	}
 
 	return s.issueSession(ctx, u)
@@ -309,13 +330,15 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 		return nil, ErrUsernameTaken
 	}
 
+	startElo := DefaultRegisteredElo
+
 	if strings.TrimSpace(upgradeGuestID) != "" {
 		var prov string
 		err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT auth_provider FROM users WHERE id = ?`), upgradeGuestID).Scan(&prov)
 		if err == nil && prov == "guest" {
 			if _, updErr := s.db.ExecContext(ctx,
-				s.rebind(`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?`),
-				normUser, name, hash, now, upgradeGuestID,
+				s.rebind(`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, elo = COALESCE(elo, ?), updated_at = ? WHERE id = ?`),
+				normUser, name, hash, startElo, now, upgradeGuestID,
 			); updErr != nil {
 				return nil, updErr
 			}
@@ -334,13 +357,15 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 		Username:     normUser,
 		DisplayName:  name,
 		PlanTier:     "free",
+		Elo:          &startElo,
+		Role:         "user",
 		CreatedAt:    now,
 		UpdatedAt:    now,
 	}
 	if _, err := s.db.ExecContext(ctx,
-		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-		 VALUES(?, 'local', '', ?, ?, ?, 'free', ?, ?)`),
-		u.ID, u.Username, u.DisplayName, hash, u.CreatedAt, u.UpdatedAt,
+		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, elo, role, is_banned, created_at, updated_at)
+		 VALUES(?, 'local', '', ?, ?, ?, 'free', ?, 'user', 0, ?, ?)`),
+		u.ID, u.Username, u.DisplayName, hash, startElo, u.CreatedAt, u.UpdatedAt,
 	); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
 			return nil, ErrUsernameTaken
@@ -354,36 +379,52 @@ func (s *Store) LoginLocalUser(ctx context.Context, username, password string) (
 	normUser := normalizeUsername(username)
 	var u User
 	var passHash string
+	var eloVal sql.NullInt64
+	var bannedInt int
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, password_hash, plan_tier, elo, games_played, wins, losses, draws, role, is_banned, created_at, updated_at
 		 FROM users WHERE username = ? AND auth_provider = 'local'`),
 		normUser,
-	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &passHash, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &passHash, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrInvalidCreds
 	}
 	if err != nil {
 		return nil, err
 	}
+	if bannedInt != 0 {
+		return nil, ErrForbidden
+	}
 	if !verifyPassword(password, passHash) {
 		return nil, ErrInvalidCreds
+	}
+	if eloVal.Valid {
+		v := int(eloVal.Int64)
+		u.Elo = &v
 	}
 	return s.issueSession(ctx, u)
 }
 
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	var u User
+	var eloVal sql.NullInt64
+	var bannedInt int
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, elo, games_played, wins, losses, draws, role, is_banned, created_at, updated_at
 		 FROM users WHERE id = ?`),
 		id,
-	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	if eloVal.Valid {
+		v := int(eloVal.Int64)
+		u.Elo = &v
+	}
+	u.IsBanned = bannedInt != 0
 	return &u, nil
 }
 
@@ -411,19 +452,28 @@ func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, err
 	}
 
 	var u User
+	var eloVal sql.NullInt64
+	var bannedInt int
 	var expiresAt int64
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.created_at, u.updated_at, s.expires_at
+		s.rebind(`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.elo, u.games_played, u.wins, u.losses, u.draws, u.role, u.is_banned, u.created_at, u.updated_at, s.expires_at
 		 FROM sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`),
 		hash,
-	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt, &expiresAt)
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &u.CreatedAt, &u.UpdatedAt, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if bannedInt != 0 {
+		return nil, ErrForbidden
+	}
+	if eloVal.Valid {
+		v := int(eloVal.Int64)
+		u.Elo = &v
 	}
 	if expiresAt <= nowMs {
 		_, _ = s.db.ExecContext(ctx, s.rebind(`DELETE FROM sessions WHERE token_hash = ?`), hash)

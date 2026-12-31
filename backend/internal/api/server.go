@@ -104,6 +104,13 @@ func (s *Server) Rooms() *game.Manager {
 
 func (s *Server) SetStore(store *storage.Store) {
 	s.store = store
+	if store != nil && s.rooms != nil {
+		s.rooms.SetOnGameFinished(func(whiteUserID, blackUserID, result string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, _, _ = store.ApplyRatedMatchResult(ctx, whiteUserID, blackUserID, result)
+		})
+	}
 }
 
 func (s *Server) SetTelegramStatusProvider(fn func() string) {
@@ -140,11 +147,20 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/library/games/{id}/review", s.handleResumeLibraryGameReview)
 	s.mux.HandleFunc("GET /api/v1/import/lichess", s.handleImportLichess)
 	s.mux.HandleFunc("GET /api/v1/import/chesscom", s.handleImportChessCom)
+	s.mux.HandleFunc("GET /api/v1/games/open", s.handleListOpenGames)
 	s.mux.HandleFunc("POST /api/v1/games", s.handleCreateGame)
 	s.mux.HandleFunc("GET /api/v1/games/{code}", s.handleGetGame)
 	s.mux.HandleFunc("POST /api/v1/games/{code}/join", s.handleJoinGame)
+	s.mux.HandleFunc("POST /api/v1/games/{code}/cancel", s.handleCancelGame)
+	s.mux.HandleFunc("GET /api/v1/admin/overview", s.handleAdminOverview)
+	s.mux.HandleFunc("GET /api/v1/admin/rooms", s.handleAdminRooms)
+	s.mux.HandleFunc("DELETE /api/v1/admin/rooms/{code}", s.handleAdminCloseRoom)
+	s.mux.HandleFunc("GET /api/v1/admin/users", s.handleAdminUsers)
+	s.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", s.handleAdminUpdateUser)
+	s.mux.HandleFunc("GET /api/v1/admin/games", s.handleAdminGames)
 	s.mux.HandleFunc("GET /ws/analyze", s.handleWebSocket)
 	s.mux.HandleFunc("GET /ws/game/{code}", s.handleGameWebSocket)
+	s.mux.HandleFunc("GET /ws/lobby", s.handleLobbyWebSocket)
 	if s.frontendProxy != nil {
 		s.mux.Handle("/", s.frontendProxy)
 	} else {
@@ -183,7 +199,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Admin-Key")
 		}
 
 		if r.Method == http.MethodOptions {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,8 +33,43 @@ const (
 
 type Seat struct {
 	Token     string `json:"-"`
+	UserID    string `json:"-"`
 	Name      string `json:"name"`
+	Elo       *int   `json:"elo,omitempty"`
 	Connected bool   `json:"connected"`
+}
+
+type LobbyEntry struct {
+	Code        string `json:"code"`
+	CreatorName string `json:"creatorName"`
+	CreatorElo  *int   `json:"creatorElo,omitempty"`
+	CreatorSide string `json:"creatorSide"`
+	InitialMs   int64  `json:"initialMs"`
+	IncrementMs int64  `json:"incrementMs"`
+	TimeLabel   string `json:"timeLabel"`
+	CreatedAtMs int64  `json:"createdAtMs"`
+}
+
+type LobbyEvent struct {
+	Type string      `json:"type"`
+	Room *LobbyEntry `json:"room,omitempty"`
+	Code string      `json:"code,omitempty"`
+}
+
+type AdminRoomRow struct {
+	Code        string `json:"code"`
+	Status      Status `json:"status"`
+	WhiteName   string `json:"whiteName"`
+	WhiteElo    *int   `json:"whiteElo,omitempty"`
+	BlackName   string `json:"blackName"`
+	BlackElo    *int   `json:"blackElo,omitempty"`
+	TimeLabel   string `json:"timeLabel"`
+	Moves       int    `json:"moves"`
+	Result      string `json:"result"`
+	EndReason   string `json:"endReason,omitempty"`
+	Spectators  int    `json:"spectators"`
+	CreatedAtMs int64  `json:"createdAtMs"`
+	UpdatedAtMs int64  `json:"updatedAtMs"`
 }
 
 type MoveRecord struct {
@@ -50,6 +86,8 @@ type CreateRoomRequest struct {
 	IncrementMs int64  `json:"incrementMs"`
 	Color       string `json:"color"`
 	PlayerName  string `json:"playerName"`
+	UserID      string `json:"-"`
+	PlayerElo   *int   `json:"-"`
 }
 
 type CreateRoomResponse struct {
@@ -99,6 +137,7 @@ type Subscriber struct {
 type Room struct {
 	mu              sync.Mutex
 	hasRunningClock atomic.Bool
+	manager         *Manager
 	code            string
 	status       Status
 	engine       *nc.Game
@@ -122,19 +161,224 @@ type Room struct {
 }
 
 type Manager struct {
-	mu     sync.RWMutex
-	rooms  map[string]*Room
-	stopCh chan struct{}
-	once   sync.Once
+	mu         sync.RWMutex
+	rooms      map[string]*Room
+	lobbyMu    sync.RWMutex
+	lobbySubs  map[string]chan LobbyEvent
+	onFinished func(whiteUserID, blackUserID, result string)
+	stopCh     chan struct{}
+	once       sync.Once
 }
 
 func NewManager() *Manager {
 	m := &Manager{
-		rooms:  make(map[string]*Room),
-		stopCh: make(chan struct{}),
+		rooms:     make(map[string]*Room),
+		lobbySubs: make(map[string]chan LobbyEvent),
+		stopCh:    make(chan struct{}),
 	}
 	go m.runLoop()
 	return m
+}
+
+func (m *Manager) SetOnGameFinished(fn func(whiteUserID, blackUserID, result string)) {
+	m.mu.Lock()
+	m.onFinished = fn
+	m.mu.Unlock()
+}
+
+func (m *Manager) SubscribeLobby() (string, chan LobbyEvent) {
+	id := randomHex(8)
+	ch := make(chan LobbyEvent, 64)
+	m.lobbyMu.Lock()
+	m.lobbySubs[id] = ch
+	m.lobbyMu.Unlock()
+	return id, ch
+}
+
+func (m *Manager) UnsubscribeLobby(id string) {
+	m.lobbyMu.Lock()
+	delete(m.lobbySubs, id)
+	m.lobbyMu.Unlock()
+}
+
+func (m *Manager) emitLobbyEvent(ev LobbyEvent) {
+	m.lobbyMu.RLock()
+	for _, ch := range m.lobbySubs {
+		select {
+		case ch <- ev:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- ev:
+			default:
+			}
+		}
+	}
+	m.lobbyMu.RUnlock()
+}
+
+func formatTimeLabel(initialMs, incrementMs int64) string {
+	if initialMs <= 0 {
+		return "∞"
+	}
+	return fmt.Sprintf("%d+%d", initialMs/60000, incrementMs/1000)
+}
+
+func (r *Room) lobbyEntryLocked() *LobbyEntry {
+	if r.status != StatusWaiting {
+		return nil
+	}
+	var seat *Seat
+	side := "white"
+	if r.white != nil && r.black == nil {
+		seat = r.white
+		side = "white"
+	} else if r.black != nil && r.white == nil {
+		seat = r.black
+		side = "black"
+	} else {
+		return nil
+	}
+	var eloCopy *int
+	if seat.Elo != nil {
+		v := *seat.Elo
+		eloCopy = &v
+	}
+	return &LobbyEntry{
+		Code:        r.code,
+		CreatorName: seat.Name,
+		CreatorElo:  eloCopy,
+		CreatorSide: side,
+		InitialMs:   r.initialMs,
+		IncrementMs: r.incrementMs,
+		TimeLabel:   formatTimeLabel(r.initialMs, r.incrementMs),
+		CreatedAtMs: r.createdAt.UnixMilli(),
+	}
+}
+
+func (m *Manager) ListOpenRooms() []LobbyEntry {
+	m.mu.RLock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.RUnlock()
+
+	entries := make([]LobbyEntry, 0, 16)
+	for _, r := range rooms {
+		r.mu.Lock()
+		if entry := r.lobbyEntryLocked(); entry != nil {
+			entries = append(entries, *entry)
+		}
+		r.mu.Unlock()
+	}
+
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].CreatedAtMs > entries[j].CreatedAtMs
+	})
+	return entries
+}
+
+func (m *Manager) ListAllRoomsForAdmin(statusFilter string) []AdminRoomRow {
+	m.mu.RLock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.RUnlock()
+
+	filter := strings.ToLower(strings.TrimSpace(statusFilter))
+	rows := make([]AdminRoomRow, 0, len(rooms))
+	for _, r := range rooms {
+		r.mu.Lock()
+		if filter != "" && filter != "all" && string(r.status) != filter {
+			r.mu.Unlock()
+			continue
+		}
+		row := AdminRoomRow{
+			Code:        r.code,
+			Status:      r.status,
+			TimeLabel:   formatTimeLabel(r.initialMs, r.incrementMs),
+			Moves:       len(r.moves),
+			Result:      r.result,
+			EndReason:   r.endReason,
+			CreatedAtMs: r.createdAt.UnixMilli(),
+			UpdatedAtMs: r.updatedAt.UnixMilli(),
+		}
+		if r.white != nil {
+			row.WhiteName = r.white.Name
+			if r.white.Elo != nil {
+				v := *r.white.Elo
+				row.WhiteElo = &v
+			}
+		}
+		if r.black != nil {
+			row.BlackName = r.black.Name
+			if r.black.Elo != nil {
+				v := *r.black.Elo
+				row.BlackElo = &v
+			}
+		}
+		for _, sub := range r.subs {
+			if sub.Role == "spectator" {
+				row.Spectators++
+			}
+		}
+		r.mu.Unlock()
+		rows = append(rows, row)
+	}
+
+	sort.Slice(rows, func(i, j int) bool {
+		return rows[i].UpdatedAtMs > rows[j].UpdatedAtMs
+	})
+	return rows
+}
+
+func (m *Manager) CancelWaitingRoom(code, token string) bool {
+	norm := strings.ToUpper(strings.TrimSpace(code))
+	m.mu.Lock()
+	r, ok := m.rooms[norm]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	r.mu.Lock()
+	isOwner := (r.white != nil && r.white.Token == token) || (r.black != nil && r.black.Token == token)
+	canCancel := r.status == StatusWaiting && isOwner
+	r.mu.Unlock()
+	if !canCancel {
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.rooms, norm)
+	m.mu.Unlock()
+	m.emitLobbyEvent(LobbyEvent{Type: "closed", Code: norm})
+	return true
+}
+
+func (m *Manager) ForceCloseRoom(code string) bool {
+	norm := strings.ToUpper(strings.TrimSpace(code))
+	m.mu.Lock()
+	r, ok := m.rooms[norm]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.rooms, norm)
+	m.mu.Unlock()
+
+	r.mu.Lock()
+	if r.status != StatusFinished {
+		r.finishLocked("1/2-1/2", "", "draw", time.Now())
+		r.broadcastLocked(time.Now())
+	}
+	r.mu.Unlock()
+
+	m.emitLobbyEvent(LobbyEvent{Type: "closed", Code: norm})
+	return true
 }
 
 func (m *Manager) Close() {
@@ -197,15 +441,23 @@ func (m *Manager) checkTimeouts(now time.Time) {
 }
 
 func (m *Manager) cleanupIdle(now time.Time) {
+	closedCodes := make([]string, 0)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for code, r := range m.rooms {
 		r.mu.Lock()
 		expired := len(r.subs) == 0 && now.Sub(r.updatedAt) > roomIdleTTL
+		wasWaiting := r.status == StatusWaiting
 		r.mu.Unlock()
 		if expired {
 			delete(m.rooms, code)
+			if wasWaiting {
+				closedCodes = append(closedCodes, code)
+			}
 		}
+	}
+	m.mu.Unlock()
+	for _, code := range closedCodes {
+		m.emitLobbyEvent(LobbyEvent{Type: "closed", Code: code})
 	}
 }
 
@@ -237,6 +489,7 @@ func (m *Manager) CreateRoom(req CreateRoomRequest) (*CreateRoomResponse, error)
 	}
 	code := m.uniqueCodeLocked()
 	room := &Room{
+		manager:     m,
 		code:        code,
 		status:      StatusWaiting,
 		engine:      nc.NewGame(),
@@ -250,7 +503,12 @@ func (m *Manager) CreateRoom(req CreateRoomRequest) (*CreateRoomResponse, error)
 		updatedAt:   now,
 		subs:        make(map[string]*Subscriber),
 	}
-	seat := &Seat{Token: token, Name: playerName}
+	var eloCopy *int
+	if req.PlayerElo != nil {
+		v := *req.PlayerElo
+		eloCopy = &v
+	}
+	seat := &Seat{Token: token, UserID: req.UserID, Name: playerName, Elo: eloCopy}
 	if role == "white" {
 		room.white = seat
 	} else {
@@ -261,7 +519,12 @@ func (m *Manager) CreateRoom(req CreateRoomRequest) (*CreateRoomResponse, error)
 
 	room.mu.Lock()
 	snap := room.snapshotLocked(role, now)
+	lobbyEntry := room.lobbyEntryLocked()
 	room.mu.Unlock()
+
+	if lobbyEntry != nil {
+		m.emitLobbyEvent(LobbyEvent{Type: "open", Room: lobbyEntry})
+	}
 
 	return &CreateRoomResponse{
 		Code:        code,
@@ -295,77 +558,105 @@ func (m *Manager) GetRoomSnapshot(code string) (*RoomSnapshot, error) {
 }
 
 func (m *Manager) JoinRoom(code, token, playerName string) (*JoinRoomResponse, error) {
+	return m.JoinRoomWithIdentity(code, token, playerName, "", nil)
+}
+
+func (m *Manager) JoinRoomWithIdentity(code, token, playerName, userID string, playerElo *int) (*JoinRoomResponse, error) {
 	r, err := m.GetRoom(code)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
+	becamePlaying := false
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
 
 	if token != "" {
 		if r.white != nil && r.white.Token == token {
 			if name := strings.TrimSpace(playerName); name != "" {
 				r.white.Name = sanitizePlayerName(name, "white")
 			}
+			snap := r.snapshotLocked("white", now)
+			r.mu.Unlock()
 			return &JoinRoomResponse{
 				Code:        r.code,
 				PlayerToken: token,
 				Role:        "white",
-				State:       r.snapshotLocked("white", now),
+				State:       snap,
 			}, nil
 		}
 		if r.black != nil && r.black.Token == token {
 			if name := strings.TrimSpace(playerName); name != "" {
 				r.black.Name = sanitizePlayerName(name, "black")
 			}
+			snap := r.snapshotLocked("black", now)
+			r.mu.Unlock()
 			return &JoinRoomResponse{
 				Code:        r.code,
 				PlayerToken: token,
 				Role:        "black",
-				State:       r.snapshotLocked("black", now),
+				State:       snap,
 			}, nil
 		}
 	}
 
+	var eloCopy *int
+	if playerElo != nil {
+		v := *playerElo
+		eloCopy = &v
+	}
+
 	if r.white == nil {
 		newToken := randomHex(16)
-		r.white = &Seat{Token: newToken, Name: sanitizePlayerName(playerName, "white")}
+		r.white = &Seat{Token: newToken, UserID: userID, Name: sanitizePlayerName(playerName, "white"), Elo: eloCopy}
 		if r.black != nil && r.status == StatusWaiting {
 			r.status = StatusPlaying
+			becamePlaying = true
 		}
 		r.updatedAt = now
 		r.broadcastLocked(now)
+		snap := r.snapshotLocked("white", now)
+		r.mu.Unlock()
+		if becamePlaying {
+			m.emitLobbyEvent(LobbyEvent{Type: "closed", Code: r.code})
+		}
 		return &JoinRoomResponse{
 			Code:        r.code,
 			PlayerToken: newToken,
 			Role:        "white",
-			State:       r.snapshotLocked("white", now),
+			State:       snap,
 		}, nil
 	}
 
 	if r.black == nil {
 		newToken := randomHex(16)
-		r.black = &Seat{Token: newToken, Name: sanitizePlayerName(playerName, "black")}
+		r.black = &Seat{Token: newToken, UserID: userID, Name: sanitizePlayerName(playerName, "black"), Elo: eloCopy}
 		if r.white != nil && r.status == StatusWaiting {
 			r.status = StatusPlaying
+			becamePlaying = true
 		}
 		r.updatedAt = now
 		r.broadcastLocked(now)
+		snap := r.snapshotLocked("black", now)
+		r.mu.Unlock()
+		if becamePlaying {
+			m.emitLobbyEvent(LobbyEvent{Type: "closed", Code: r.code})
+		}
 		return &JoinRoomResponse{
 			Code:        r.code,
 			PlayerToken: newToken,
 			Role:        "black",
-			State:       r.snapshotLocked("black", now),
+			State:       snap,
 		}, nil
 	}
 
+	snap := r.snapshotLocked("spectator", now)
+	r.mu.Unlock()
 	return &JoinRoomResponse{
 		Code:        r.code,
 		PlayerToken: "",
 		Role:        "spectator",
-		State:       r.snapshotLocked("spectator", now),
+		State:       snap,
 	}, nil
 }
 
@@ -712,6 +1003,7 @@ func mapMethod(m nc.Method) string {
 }
 
 func (r *Room) finishLocked(result, winner, reason string, now time.Time) {
+	alreadyFinished := r.status == StatusFinished
 	r.status = StatusFinished
 	r.clockRunning = false
 	r.hasRunningClock.Store(false)
@@ -720,6 +1012,19 @@ func (r *Room) finishLocked(result, winner, reason string, now time.Time) {
 	r.endReason = reason
 	r.drawOfferBy = ""
 	r.updatedAt = now
+
+	if !alreadyFinished && r.manager != nil && r.white != nil && r.black != nil && len(r.moves) >= 2 {
+		wID := r.white.UserID
+		bID := r.black.UserID
+		if wID != "" && bID != "" && wID != bID {
+			r.manager.mu.RLock()
+			cb := r.manager.onFinished
+			r.manager.mu.RUnlock()
+			if cb != nil {
+				go cb(wID, bID, result)
+			}
+		}
+	}
 }
 
 func (r *Room) computeClocksLocked(now time.Time) (int64, int64) {

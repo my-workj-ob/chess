@@ -811,6 +811,11 @@ export default function AnalysisWorkbenchPage() {
               <span className="hidden lg:inline max-w-[90px] truncate text-[11px]">
                 {sync.user?.displayName || ""}
               </span>
+              {typeof sync.user?.elo === "number" && (
+                <span className="hidden sm:inline font-mono text-[10px] px-1.5 py-0.2 rounded bg-[#10B981]/15 text-[#34D399] font-semibold">
+                  {sync.user.elo}
+                </span>
+              )}
             </button>
 
             <button

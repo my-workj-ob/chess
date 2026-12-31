@@ -150,6 +150,21 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at);
 `,
 	},
+	{
+		version: 2,
+		sql: `
+ALTER TABLE users ADD COLUMN elo INTEGER;
+ALTER TABLE users ADD COLUMN games_played INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN wins INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN losses INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN draws INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user';
+ALTER TABLE users ADD COLUMN is_banned INTEGER NOT NULL DEFAULT 0;
+UPDATE users SET elo = 300 WHERE auth_provider IN ('local', 'telegram') AND elo IS NULL;
+CREATE INDEX IF NOT EXISTS idx_users_elo ON users(elo DESC);
+CREATE INDEX IF NOT EXISTS idx_users_provider ON users(auth_provider, created_at DESC);
+`,
+	},
 }
 
 func adaptMigrationSQL(raw string, isPostgres bool) string {

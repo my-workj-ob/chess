@@ -10,6 +10,13 @@ export interface AuthUser {
   username?: string;
   displayName: string;
   planTier: string;
+  elo?: number;
+  gamesPlayed?: number;
+  wins?: number;
+  losses?: number;
+  draws?: number;
+  role?: string;
+  isBanned?: boolean;
   createdAt: number;
   updatedAt: number;
 }

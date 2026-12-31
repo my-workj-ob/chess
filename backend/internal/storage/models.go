@@ -48,6 +48,13 @@ type User struct {
 	Username     string `json:"username,omitempty"`
 	DisplayName  string `json:"displayName"`
 	PlanTier     string `json:"planTier"`
+	Elo          *int   `json:"elo,omitempty"`
+	GamesPlayed  int    `json:"gamesPlayed"`
+	Wins         int    `json:"wins"`
+	Losses       int    `json:"losses"`
+	Draws        int    `json:"draws"`
+	Role         string `json:"role"`
+	IsBanned     bool   `json:"isBanned"`
 	CreatedAt    int64  `json:"createdAt"`
 	UpdatedAt    int64  `json:"updatedAt"`
 }
@@ -210,4 +217,46 @@ type PositionCacheEntry struct {
 	MultiPV       int
 	FrameJSON     []byte
 	UpdatedAt     time.Time
+}
+
+type AdminOverviewStats struct {
+	TotalUsers        int     `json:"totalUsers"`
+	RegisteredUsers   int     `json:"registeredUsers"`
+	TelegramUsers     int     `json:"telegramUsers"`
+	GuestUsers        int     `json:"guestUsers"`
+	BannedUsers       int     `json:"bannedUsers"`
+	AverageElo        float64 `json:"averageElo"`
+	TopElo            int     `json:"topElo"`
+	TotalGames        int     `json:"totalGames"`
+	AnalyzedGames     int     `json:"analyzedGames"`
+	CachedPositions   int     `json:"cachedPositions"`
+	UsersLast24h      int     `json:"usersLast24h"`
+	GamesLast24h      int     `json:"gamesLast24h"`
+}
+
+type AdminUserRow struct {
+	User
+	SavedGames int `json:"savedGames"`
+}
+
+type AdminUserListResult struct {
+	Items      []AdminUserRow `json:"items"`
+	TotalCount int            `json:"totalCount"`
+}
+
+type AdminGameRow struct {
+	GameSummary
+	OwnerName string `json:"ownerName"`
+}
+
+type AdminGameListResult struct {
+	Items      []AdminGameRow `json:"items"`
+	TotalCount int            `json:"totalCount"`
+}
+
+type AdminUpdateUserInput struct {
+	Elo      *int    `json:"elo,omitempty"`
+	PlanTier *string `json:"planTier,omitempty"`
+	Role     *string `json:"role,omitempty"`
+	IsBanned *bool   `json:"isBanned,omitempty"`
 }

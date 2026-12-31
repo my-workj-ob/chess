@@ -11,6 +11,8 @@ services:
         sync: false
       - key: TELEGRAM_BOT_TOKEN
         sync: false
+      - key: CHESSUZ_ADMIN_KEY
+        sync: false
       - key: TELEGRAM_WEBAPP_URL
         value: https://mirachess.online
       - key: CHESSUZ_ALLOWED_ORIGINS

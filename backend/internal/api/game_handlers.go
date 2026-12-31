@@ -42,12 +42,108 @@ func (s *Server) handleCreateGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if user, err := s.resolveRequestUser(r); err == nil && user != nil {
+		req.UserID = user.ID
+		req.PlayerElo = user.Elo
+		if strings.TrimSpace(req.PlayerName) == "" {
+			req.PlayerName = user.DisplayName
+		}
+	}
+
 	resp, err := s.rooms.CreateRoom(req)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (s *Server) handleListOpenGames(w http.ResponseWriter, r *http.Request) {
+	rooms := s.rooms.ListOpenRooms()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rooms":        rooms,
+		"serverTimeMs": time.Now().UnixMilli(),
+	})
+}
+
+func (s *Server) handleCancelGame(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	var payload struct {
+		PlayerToken string `json:"playerToken"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&payload)
+	}
+	ok := s.rooms.CancelWaitingRoom(code, strings.TrimSpace(payload.PlayerToken))
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": ok})
+}
+
+func (s *Server) handleLobbyWebSocket(w http.ResponseWriter, r *http.Request) {
+	ip := s.limiter.ExtractClientIP(r)
+	if !s.acquireWSSlot(ip) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many websocket connections"})
+		return
+	}
+	defer s.releaseWSSlot(ip)
+
+	origin := r.Header.Get("Origin")
+	if origin != "" && !s.isOriginAllowed(origin, r.Host) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
+		return
+	}
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		InsecureSkipVerify: true,
+	})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "closed")
+	conn.SetReadLimit(4096)
+
+	subID, ch := s.rooms.SubscribeLobby()
+	defer s.rooms.UnsubscribeLobby(subID)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var writeMu sync.Mutex
+	sendJSON := func(payload any) error {
+		raw, mErr := json.Marshal(payload)
+		if mErr != nil {
+			return mErr
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		wCtx, wCancel := context.WithTimeout(ctx, 4*time.Second)
+		defer wCancel()
+		return conn.Write(wCtx, websocket.MessageText, raw)
+	}
+
+	_ = sendJSON(map[string]any{
+		"type":  "snapshot",
+		"rooms": s.rooms.ListOpenRooms(),
+	})
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-ch:
+				if err := sendJSON(ev); err != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	for {
+		if _, _, readErr := conn.Read(ctx); readErr != nil {
+			return
+		}
+	}
 }
 
 func (s *Server) handleGetGame(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +163,17 @@ func (s *Server) handleJoinGame(w http.ResponseWriter, r *http.Request) {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
 		_ = dec.Decode(&payload)
 	}
-	resp, err := s.rooms.JoinRoom(code, strings.TrimSpace(payload.PlayerToken), payload.PlayerName)
+	userID := ""
+	var elo *int
+	playerName := payload.PlayerName
+	if user, err := s.resolveRequestUser(r); err == nil && user != nil {
+		userID = user.ID
+		elo = user.Elo
+		if strings.TrimSpace(playerName) == "" {
+			playerName = user.DisplayName
+		}
+	}
+	resp, err := s.rooms.JoinRoomWithIdentity(code, strings.TrimSpace(payload.PlayerToken), playerName, userID, elo)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 		return
