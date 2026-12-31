@@ -376,12 +376,29 @@ export function MiraChessWorkbench({
     }
   }, [game.currentPly, review]);
 
-  const activeReviewedPly = useMemo(() => {
-    if (!review || game.inVariation || game.currentPly === 0) {
+  const validatedReview = useMemo(() => {
+    if (!review || review.plies.length === 0 || game.moves.length === 0) {
       return null;
     }
-    return review.plies.find((p) => p.ply === game.currentPly) || null;
-  }, [review, game.inVariation, game.currentPly]);
+    const checkLen = Math.min(review.plies.length, game.moves.length);
+    for (let i = 0; i < checkLen; i += 1) {
+      if (review.plies[i].uci !== game.moves[i].uci) {
+        return null;
+      }
+    }
+    return review;
+  }, [review, game.moves]);
+
+  const activeReviewedPly = useMemo(() => {
+    if (!validatedReview || game.inVariation || game.currentPly === 0 || !game.currentMoveNode) {
+      return null;
+    }
+    const found = validatedReview.plies.find((p) => p.ply === game.currentPly) || null;
+    if (!found || found.uci !== game.currentMoveNode.uci) {
+      return null;
+    }
+    return found;
+  }, [validatedReview, game.inVariation, game.currentPly, game.currentMoveNode]);
 
   const boardArrows = useMemo<BoardArrow[]>(() => {
     if (
@@ -1582,7 +1599,7 @@ export function MiraChessWorkbench({
             <MoveExplanationCard
               frame={stream.frame}
               reviewedPly={activeReviewedPly}
-              review={review}
+              review={validatedReview}
               currentPly={game.currentPly}
               inVariation={game.inVariation}
               lang={lang}
@@ -1594,7 +1611,7 @@ export function MiraChessWorkbench({
               }}
               onRetryMove={game.currentPly > 0 ? game.stepBack : undefined}
               onNextMove={game.stepForward}
-              onOpenSummary={review ? () => setReviewStage("summary") : undefined}
+              onOpenSummary={validatedReview ? () => setReviewStage("summary") : undefined}
             />
 
             <VariationCommentBar
@@ -1611,7 +1628,7 @@ export function MiraChessWorkbench({
               onSaveComment={(text) => game.setMoveComment(text)}
             />
 
-            {!review && (
+            {!validatedReview && (
               <EngineLinesPanel
                 frame={stream.frame}
                 analyzing={stream.analyzing}
@@ -1623,9 +1640,9 @@ export function MiraChessWorkbench({
               />
             )}
 
-            {review && (
+            {validatedReview && (
               <EvalGraph
-                plies={review.plies}
+                plies={validatedReview.plies}
                 currentPly={game.currentPly}
                 lang={lang}
                 onSelectPly={game.goToPly}
@@ -1647,7 +1664,7 @@ export function MiraChessWorkbench({
                 </button>
                 <button
                   type="button"
-                  disabled={!review}
+                  disabled={!validatedReview}
                   onClick={() => setRightTab("review")}
                   className={`min-h-[40px] sm:min-h-[36px] font-medium disabled:opacity-40 cursor-pointer ${
                     rightTab === "review"
@@ -1659,9 +1676,9 @@ export function MiraChessWorkbench({
                 </button>
               </div>
 
-              {rightTab === "review" && review ? (
+              {rightTab === "review" && validatedReview ? (
                 <GameReviewSummary
-                  review={review}
+                  review={validatedReview}
                   lang={lang}
                   onJumpToPly={(ply) => {
                     game.goToPly(ply);
@@ -1672,7 +1689,7 @@ export function MiraChessWorkbench({
                   moves={game.moves}
                   currentPly={game.currentPly}
                   inVariation={game.inVariation}
-                  reviewedPlies={review?.plies}
+                  reviewedPlies={validatedReview?.plies}
                   lang={lang}
                   onSelectPly={game.goToPly}
                   onStepBack={game.stepBack}
@@ -1681,7 +1698,7 @@ export function MiraChessWorkbench({
               )}
             </section>
 
-            {review && (
+            {validatedReview && (
               <EngineLinesPanel
                 frame={stream.frame}
                 analyzing={stream.analyzing}
