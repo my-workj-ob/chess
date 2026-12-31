@@ -224,7 +224,7 @@ func ClassifyMove(
 	}
 
 	hasSacrifice := hasMotif(motifs, chess.MotifSacrifice)
-	meaningfulGap := !hasSecondLine || secondBestGap >= 8.0
+	meaningfulGap := !hasSecondLine || secondBestGap >= 5.0
 
 	effectiveLoss := loss
 	if !isTopMove {
@@ -243,10 +243,10 @@ func ClassifyMove(
 	symbol := ""
 
 	switch {
-	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSacrifice && winBefore < 92.0 && winAfter >= 45.0 && meaningfulGap:
+	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSacrifice && winBefore < 94.0 && winAfter >= 45.0 && meaningfulGap:
 		category = CategoryBrilliant
 		symbol = "!!"
-	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSecondLine && secondBestGap >= 15.0 && winAfter >= 30.0:
+	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSecondLine && secondBestGap >= 12.0 && winAfter >= 30.0:
 		category = CategoryGreat
 		symbol = "!"
 	case isTopMove || (effectiveLoss <= 2.0 && cpLoss <= 25):

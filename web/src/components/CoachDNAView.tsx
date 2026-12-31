@@ -355,7 +355,7 @@ export function CoachDNAView({
         setBatchCurrentLabel(title);
 
         try {
-          const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 1 });
+          const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 2 });
           let targetGameId = `batch_${completed}_${Date.now()}`;
 
           try {
