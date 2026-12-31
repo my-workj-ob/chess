@@ -148,6 +148,10 @@ func buildRichSummary(
 			"Qoyil! Aynan shu yagona kuchli yurish pozitsiyangizni ishonchli saqlab qoldi."
 
 	case CategoryBest, CategoryExcellent:
+		if cls.WinPercentAfter < 25.0 {
+			return "Best defensive try in a difficult position — you keep fighting.",
+				"Qiyin vaziyatda eng munosib qarshilik yurishini topdingiz."
+		}
 		if mc.isCastle {
 			return "Great timing to castle — your king is safe now and your rook joins the fight.",
 				"Ayni vaqtida rokirovka! Shohingiz xavfsiz joyga o'tdi va ruxingiz o'yinga qo'shildi."

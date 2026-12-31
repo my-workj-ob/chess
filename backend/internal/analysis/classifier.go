@@ -226,29 +226,40 @@ func ClassifyMove(
 	hasSacrifice := hasMotif(motifs, chess.MotifSacrifice)
 	meaningfulGap := !hasSecondLine || secondBestGap >= 8.0
 
+	effectiveLoss := loss
+	if !isTopMove {
+		if cpLoss >= 250 && effectiveLoss < 28.0 {
+			effectiveLoss = 28.0
+		} else if cpLoss >= 140 && effectiveLoss < 18.0 {
+			effectiveLoss = 18.0
+		} else if cpLoss >= 80 && effectiveLoss < 10.5 {
+			effectiveLoss = 10.5
+		}
+	}
+
 	category := CategoryGood
 	symbol := ""
 
 	switch {
-	case (isTopMove || loss <= 1.5) && hasSacrifice && winBefore < 92.0 && winAfter >= 45.0 && meaningfulGap:
+	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSacrifice && winBefore < 92.0 && winAfter >= 45.0 && meaningfulGap:
 		category = CategoryBrilliant
 		symbol = "!!"
-	case (isTopMove || loss <= 1.5) && hasSecondLine && secondBestGap >= 15.0 && winAfter >= 30.0:
+	case (isTopMove || (effectiveLoss <= 1.5 && cpLoss <= 25)) && hasSecondLine && secondBestGap >= 15.0 && winAfter >= 30.0:
 		category = CategoryGreat
 		symbol = "!"
-	case isTopMove || loss <= 2.0:
+	case isTopMove || (effectiveLoss <= 2.0 && cpLoss <= 25):
 		category = CategoryBest
 		symbol = "★"
-	case loss <= 5.0:
+	case effectiveLoss <= 5.0 && cpLoss < 80:
 		category = CategoryExcellent
 		symbol = ""
-	case loss <= 9.5:
+	case effectiveLoss <= 9.5 && cpLoss < 100:
 		category = CategoryGood
 		symbol = ""
-	case loss <= 16.5:
+	case effectiveLoss <= 16.5 && cpLoss < 140:
 		category = CategoryInaccuracy
 		symbol = "?!"
-	case loss <= 26.5:
+	case effectiveLoss <= 26.5 && cpLoss < 250:
 		category = CategoryMistake
 		symbol = "?"
 	default:
@@ -292,10 +303,10 @@ func ClassifyMove(
 		Symbol:           symbol,
 		WinPercentBefore: round1(winBefore),
 		WinPercentAfter:  round1(winAfter),
-		WinPercentLoss:   round1(loss),
+		WinPercentLoss:   round1(effectiveLoss),
 		EvalDeltaCP:      deltaCP,
 		CentipawnLoss:    cpLoss,
-		MoveAccuracy:     ComputeMoveAccuracy(loss),
+		MoveAccuracy:     ComputeMoveAccuracy(effectiveLoss),
 		BestMoveUCI:      bestUCI,
 		BestMoveSAN:      bestSAN,
 	}
