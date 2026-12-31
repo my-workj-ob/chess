@@ -22,6 +22,8 @@ import (
 
 func TestElo300RegisteredOnlyOpenLobbyAndAdminPanel(t *testing.T) {
 	cfg := config.Load()
+	cfg.AppEnv = "management"
+	cfg.AdminEnabled = true
 	cfg.AdminKey = "test-secret-admin-key"
 	cfg.EnableRemoteTablebase = false
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"chessuz/backend/internal/security"
 	"chessuz/backend/internal/storage"
 )
 
@@ -130,6 +131,16 @@ func (s *Server) handleAuthGuest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create session"})
 		return
 	}
+	meta := security.ClassifyRequest(r)
+	s.store.AttachSessionMetadata(r.Context(), sess.Token, meta.DeviceType, meta.Browser, meta.OS, meta.Country)
+	_, _ = s.store.RecordAnalyticsEvent(r.Context(), storage.AnalyticsEventInput{
+		SessionID:    sess.User.ID,
+		UserID:       sess.User.ID,
+		EventName:    "guest_session_created",
+		Source:       "website",
+		DeviceType:   meta.DeviceType,
+		TrafficClass: string(meta.TrafficClass),
+	})
 	s.setSessionCookie(w, r, sess.Token, sess.ExpiresAt)
 	writeJSON(w, http.StatusCreated, authResponse{
 		Token:     sess.Token,
@@ -163,6 +174,19 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if upgradeGuestID != "" {
+		_, _ = s.store.TransferGuestGameToLibrary(r.Context(), upgradeGuestID, sess.User.ID)
+	}
+	meta := security.ClassifyRequest(r)
+	s.store.AttachSessionMetadata(r.Context(), sess.Token, meta.DeviceType, meta.Browser, meta.OS, meta.Country)
+	_, _ = s.store.RecordAnalyticsEvent(r.Context(), storage.AnalyticsEventInput{
+		SessionID:    sess.User.ID,
+		UserID:       sess.User.ID,
+		EventName:    "registration_completed",
+		Source:       "website",
+		DeviceType:   meta.DeviceType,
+		TrafficClass: string(meta.TrafficClass),
+	})
 	s.setSessionCookie(w, r, sess.Token, sess.ExpiresAt)
 	writeJSON(w, http.StatusCreated, authResponse{
 		Token:     sess.Token,
@@ -182,11 +206,24 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
 	}
+	guestID := ""
+	if cur, err := s.resolveRequestUser(r); err == nil && cur != nil && cur.AuthProvider == "guest" {
+		guestID = cur.ID
+	}
 	sess, err := s.store.LoginLocalUser(r.Context(), payload.Username, payload.Password)
 	if err != nil {
+		if errors.Is(err, storage.ErrForbidden) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "account is restricted or banned"})
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid username or password"})
 		return
 	}
+	if guestID != "" && guestID != sess.User.ID {
+		_, _ = s.store.TransferGuestGameToLibrary(r.Context(), guestID, sess.User.ID)
+	}
+	meta := security.ClassifyRequest(r)
+	s.store.AttachSessionMetadata(r.Context(), sess.Token, meta.DeviceType, meta.Browser, meta.OS, meta.Country)
 	s.setSessionCookie(w, r, sess.Token, sess.ExpiresAt)
 	writeJSON(w, http.StatusOK, authResponse{
 		Token:     sess.Token,

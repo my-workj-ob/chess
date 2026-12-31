@@ -44,8 +44,26 @@ type Store struct {
 	readDB       *sql.DB
 	isPostgres   bool
 	driver       string
+	clockMu      sync.RWMutex
+	clockFn      func() time.Time
 	sessionMu    sync.RWMutex
 	sessionCache map[string]cachedSession
+}
+
+func (s *Store) SetClock(fn func() time.Time) {
+	s.clockMu.Lock()
+	s.clockFn = fn
+	s.clockMu.Unlock()
+}
+
+func (s *Store) now() time.Time {
+	s.clockMu.RLock()
+	fn := s.clockFn
+	s.clockMu.RUnlock()
+	if fn != nil {
+		return fn()
+	}
+	return time.Now()
 }
 
 func (s *Store) Driver() string {
@@ -454,22 +472,39 @@ func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, err
 	var u User
 	var eloVal sql.NullInt64
 	var bannedInt int
+	var accStatus string
+	var suspUntil sql.NullInt64
 	var expiresAt int64
+	var revokedAt sql.NullInt64
 	err := s.readDB.QueryRowContext(ctx,
-		s.rebind(`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.elo, u.games_played, u.wins, u.losses, u.draws, u.role, u.is_banned, u.created_at, u.updated_at, s.expires_at
+		s.rebind(`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.elo, u.games_played, u.wins, u.losses, u.draws, u.role, u.is_banned, u.account_status, u.suspended_until, u.created_at, u.updated_at, s.expires_at, s.revoked_at
 		 FROM sessions s
 		 JOIN users u ON u.id = s.user_id
 		 WHERE s.token_hash = ?`),
 		hash,
-	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &u.CreatedAt, &u.UpdatedAt, &expiresAt)
+	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &eloVal, &u.GamesPlayed, &u.Wins, &u.Losses, &u.Draws, &u.Role, &bannedInt, &accStatus, &suspUntil, &u.CreatedAt, &u.UpdatedAt, &expiresAt, &revokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	if bannedInt != 0 {
+	if revokedAt.Valid {
+		return nil, ErrNotFound
+	}
+	u.AccountStatus = accStatus
+	u.IsBanned = bannedInt != 0 || accStatus == "banned"
+	if u.IsBanned || accStatus == "deactivated" || accStatus == "deleted" {
 		return nil, ErrForbidden
+	}
+	if accStatus == "suspended" {
+		if !suspUntil.Valid || suspUntil.Int64 > nowMs {
+			return nil, ErrForbidden
+		}
+	}
+	if suspUntil.Valid {
+		v := suspUntil.Int64
+		u.SuspendedUntil = &v
 	}
 	if eloVal.Valid {
 		v := int(eloVal.Int64)
@@ -497,6 +532,23 @@ func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, err
 	s.sessionMu.Unlock()
 
 	return &u, nil
+}
+
+func (s *Store) AttachSessionMetadata(ctx context.Context, rawToken, device, browser, osName, country string) {
+	tok := strings.TrimSpace(rawToken)
+	if tok == "" {
+		return
+	}
+	nowMs := s.now().UnixMilli()
+	_, _ = s.db.ExecContext(ctx,
+		s.rebind(`UPDATE sessions SET device_info = ?, browser = ?, os_name = ?, country = ?, last_seen_at = ? WHERE token_hash = ?`),
+		truncateRunes(device, 32),
+		truncateRunes(browser, 32),
+		truncateRunes(osName, 32),
+		truncateRunes(country, 8),
+		nowMs,
+		sha256Hex(tok),
+	)
 }
 
 func (s *Store) DeleteSession(ctx context.Context, rawToken string) error {

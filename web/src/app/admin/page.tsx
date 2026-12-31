@@ -6,12 +6,15 @@ import {
   Activity,
   ArrowLeft,
   Ban,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
   Clock,
   Cpu,
   Database,
+  FileText,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   Lock,
@@ -29,20 +32,25 @@ import {
 } from "lucide-react";
 import {
   closeAdminRoom,
+  fetchAdminAnalytics,
+  fetchAdminAuditLogs,
   fetchAdminGames,
   fetchAdminOverview,
   fetchAdminRooms,
   fetchAdminUsers,
   getStoredAdminKey,
+  revokeAllUserSessions,
   setStoredAdminKey,
   updateAdminUser,
+  type AdminAnalyticsReport,
+  type AdminAuditLogRow,
   type AdminGameRow,
   type AdminOverviewResponse,
   type AdminRoomRow,
   type AdminUserRow,
 } from "@/lib/adminApi";
 
-type AdminSection = "overview" | "rooms" | "players" | "games" | "system";
+type AdminSection = "overview" | "rooms" | "players" | "games" | "analytics" | "audit" | "system";
 
 function formatUptime(sec: number): string {
   const h = Math.floor(sec / 3600);
@@ -110,6 +118,8 @@ export default function AdminDashboardPage() {
   const [gamesTotal, setGamesTotal] = useState<number>(0);
   const [gameFilter, setGameFilter] = useState<string>("all");
   const [gameSearch, setGameSearch] = useState<string>("");
+  const [analytics, setAnalytics] = useState<AdminAnalyticsReport | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AdminAuditLogRow[]>([]);
 
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
@@ -117,11 +127,13 @@ export default function AdminDashboardPage() {
     async (explicitKey?: string) => {
       setRefreshing(true);
       try {
-        const [ov, rm, us, gm] = await Promise.all([
+        const [ov, rm, us, gm, an, aud] = await Promise.all([
           fetchAdminOverview(explicitKey),
           fetchAdminRooms(roomFilter, explicitKey),
           fetchAdminUsers({ q: userSearch, filter: userFilter, limit: 50 }, explicitKey),
           fetchAdminGames({ q: gameSearch, filter: gameFilter, limit: 50 }, explicitKey),
+          fetchAdminAnalytics(explicitKey).catch(() => null),
+          fetchAdminAuditLogs(explicitKey).catch(() => []),
         ]);
         setOverview(ov);
         setRooms(rm.items);
@@ -129,6 +141,8 @@ export default function AdminDashboardPage() {
         setUsersTotal(us.totalCount);
         setGames(gm.items);
         setGamesTotal(gm.totalCount);
+        setAnalytics(an);
+        setAuditLogs(aud);
         setAuthorized(true);
         setAuthError(null);
       } catch (err) {
@@ -296,6 +310,8 @@ export default function AdminDashboardPage() {
     { key: "rooms", label: "Jonli xonalar", icon: Swords },
     { key: "players", label: "O'yinchilar", icon: Users },
     { key: "games", label: "O'yinlar", icon: BookOpen },
+    { key: "analytics", label: "Analitika", icon: BarChart3 },
+    { key: "audit", label: "Audit log", icon: FileText },
     { key: "system", label: "Tizim", icon: Activity },
   ];
 
@@ -807,18 +823,28 @@ export default function AdminDashboardPage() {
                               {u.savedGames} • {u.wins ?? 0}G/{u.losses ?? 0}M
                             </td>
                             <td className="py-3.5 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleBan(u)}
-                                className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer ${
-                                  u.isBanned
-                                    ? "border-[#A3E635]/30 bg-[#A3E635]/10 text-[#A3E635]"
-                                    : "border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]"
-                                }`}
-                              >
-                                <Ban className="w-3 h-3" />
-                                <span>{u.isBanned ? "Ochish" : "Ban"}</span>
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void revokeAllUserSessions(u.id).then(() => loadAll())}
+                                  title="Barcha sessiyalarni tugatish"
+                                  className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-[#2A2D36] bg-[#1E2027] hover:border-[#FBBF24]/40 text-[#C8CCD6] text-[11px] cursor-pointer"
+                                >
+                                  <KeyRound className="w-3 h-3 text-[#FBBF24]" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleToggleBan(u)}
+                                  className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                    u.isBanned
+                                      ? "border-[#A3E635]/30 bg-[#A3E635]/10 text-[#A3E635]"
+                                      : "border-[#EF4444]/30 bg-[#EF4444]/10 text-[#FCA5A5]"
+                                  }`}
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>{u.isBanned ? "Ochish" : "Ban"}</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -922,6 +948,127 @@ export default function AdminDashboardPage() {
                           <td className="py-3.5 px-4 font-mono text-[#A1A6B3]">{g.plyCount}</td>
                         </tr>
                       ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === "analytics" && analytics && (
+            <div className="space-y-4">
+              <h1 className="text-xl sm:text-2xl font-semibold text-[#F4F5F7] tracking-tight">
+                Visitor Analytics & Conversion Funnel
+              </h1>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl border border-[#24262C] bg-[#17181C] p-4 space-y-1">
+                  <div className="text-xs text-[#8F94A2]">Unique Sessions</div>
+                  <div className="text-2xl font-mono font-semibold text-[#F4F5F7]">
+                    {analytics.uniqueSessions}
+                  </div>
+                  <div className="text-[11px] text-[#7A7F8D]">
+                    Web: {analytics.websiteSessions} • TG: {analytics.telegramSessions}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#24262C] bg-[#17181C] p-4 space-y-1">
+                  <div className="text-xs text-[#8F94A2]">Likely Human / Verified</div>
+                  <div className="text-2xl font-mono font-semibold text-[#A3E635]">
+                    {analytics.likelyHuman + analytics.verifiedSessions}
+                  </div>
+                  <div className="text-[11px] text-[#7A7F8D]">
+                    Verified: {analytics.verifiedSessions}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#24262C] bg-[#17181C] p-4 space-y-1">
+                  <div className="text-xs text-[#8F94A2]">Suspected Bots / Crawlers</div>
+                  <div className="text-2xl font-mono font-semibold text-[#FBBF24]">
+                    {analytics.suspectedBots}
+                  </div>
+                  <div className="text-[11px] text-[#7A7F8D]">
+                    Crawlers: {analytics.verifiedCrawlers}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#24262C] bg-[#17181C] p-4 space-y-1">
+                  <div className="text-xs text-[#8F94A2]">Device Split</div>
+                  <div className="text-lg font-mono font-semibold text-[#F4F5F7]">
+                    M:{analytics.mobileSessions} / D:{analytics.desktopSessions}
+                  </div>
+                  <div className="text-[11px] text-[#7A7F8D]">
+                    Tablet: {analytics.tabletSessions}
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-[#24262C] bg-[#17181C] overflow-hidden">
+                <div className="px-4 py-3 border-b border-[#22242A] text-sm font-semibold text-[#F4F5F7]">
+                  Conversion Funnel
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#22242A] text-[#7A7F8D] font-medium">
+                        <th className="py-3 px-4">Bosqich</th>
+                        <th className="py-3 px-4">Unique Sessions</th>
+                        <th className="py-3 px-4">Conversion %</th>
+                        <th className="py-3 px-4">Drop-off %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1F2127]">
+                      {analytics.funnel.map((step) => (
+                        <tr key={step.eventName} className="hover:bg-[#1B1D23]">
+                          <td className="py-3 px-4 font-mono text-[#F4F5F7]">{step.eventName}</td>
+                          <td className="py-3 px-4 font-mono text-[#A3E635] font-semibold">
+                            {step.uniqueSessions}
+                          </td>
+                          <td className="py-3 px-4 font-mono text-[#C8CCD6]">{step.conversionPct}%</td>
+                          <td className="py-3 px-4 font-mono text-[#F87171]">{step.dropOffPct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === "audit" && (
+            <div className="space-y-4">
+              <h1 className="text-xl sm:text-2xl font-semibold text-[#F4F5F7] tracking-tight">
+                Admin Audit Logs
+              </h1>
+              <div className="rounded-xl border border-[#24262C] bg-[#17181C] overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-[#22242A] text-[#7A7F8D] font-medium">
+                        <th className="py-3 px-4">Amal</th>
+                        <th className="py-3 px-4">Admin</th>
+                        <th className="py-3 px-4">Nishon</th>
+                        <th className="py-3 px-4">Sabab</th>
+                        <th className="py-3 px-4">Natija</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1F2127]">
+                      {auditLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-10 text-center text-[#7A7F8D]">
+                            Hali audit yozuvlari yo‘q
+                          </td>
+                        </tr>
+                      ) : (
+                        auditLogs.map((logItem) => (
+                          <tr key={logItem.id} className="hover:bg-[#1B1D23]">
+                            <td className="py-3 px-4 font-mono text-[#F4F5F7]">{logItem.action}</td>
+                            <td className="py-3 px-4 font-mono text-[#A1A6B3]">{logItem.actorId}</td>
+                            <td className="py-3 px-4 font-mono text-[#A1A6B3]">{logItem.targetUserId || "—"}</td>
+                            <td className="py-3 px-4 text-[#C8CCD6]">{logItem.reason || "—"}</td>
+                            <td className="py-3 px-4">
+                              <StatusPill tone="lime" label={logItem.outcome} />
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

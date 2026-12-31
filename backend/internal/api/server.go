@@ -20,6 +20,7 @@ import (
 	"chessuz/backend/internal/config"
 	"chessuz/backend/internal/game"
 	"chessuz/backend/internal/metrics"
+	"chessuz/backend/internal/security"
 	"chessuz/backend/internal/storage"
 	"chessuz/backend/internal/telegram"
 )
@@ -31,10 +32,14 @@ type Server struct {
 	rooms          *game.Manager
 	metrics        *metrics.Collector
 	limiter        *RateLimiter
+	adminLimiter   *RateLimiter
+	turnstile      *security.TurnstileVerifier
 	importer       *ExternalImporter
 	mux            *http.ServeMux
 	frontendProxy  *httputil.ReverseProxy
 	telegramStatus func() string
+	cleanupStop    chan struct{}
+	cleanupOnce    sync.Once
 	wsMu           sync.Mutex
 	wsTotal        int
 	wsPerIP        map[string]int
@@ -83,9 +88,12 @@ func NewServer(cfg config.Config, service *analysis.Service, collector *metrics.
 		rooms:         game.NewManager(),
 		metrics:       collector,
 		limiter:       NewRateLimiter(cfg.RateLimitPerMinute, cfg.RateLimitMaxBuckets, cfg.TrustedProxies),
+		adminLimiter:  NewRateLimiter(60, 1000, cfg.TrustedProxies),
+		turnstile:     security.NewTurnstileVerifier(cfg.TurnstileSecret),
 		importer:      NewExternalImporter(),
 		mux:           http.NewServeMux(),
 		frontendProxy: proxy,
+		cleanupStop:   make(chan struct{}),
 		wsPerIP:       make(map[string]int),
 	}
 	s.registerRoutes()
@@ -93,6 +101,9 @@ func NewServer(cfg config.Config, service *analysis.Service, collector *metrics.
 }
 
 func (s *Server) Close() {
+	s.cleanupOnce.Do(func() {
+		close(s.cleanupStop)
+	})
 	if s.rooms != nil {
 		s.rooms.Close()
 	}
@@ -110,6 +121,22 @@ func (s *Server) SetStore(store *storage.Store) {
 			defer cancel()
 			_, _, _ = store.ApplyRatedMatchResult(ctx, whiteUserID, blackUserID, result)
 		})
+	}
+	if store != nil {
+		go func() {
+			ticker := time.NewTicker(60 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-s.cleanupStop:
+					return
+				case <-ticker.C:
+					ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+					_, _ = store.CleanupExpiredGuestGames(ctx)
+					cancel()
+				}
+			}
+		}()
 	}
 }
 
@@ -152,15 +179,30 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/v1/games/{code}", s.handleGetGame)
 	s.mux.HandleFunc("POST /api/v1/games/{code}/join", s.handleJoinGame)
 	s.mux.HandleFunc("POST /api/v1/games/{code}/cancel", s.handleCancelGame)
-	s.mux.HandleFunc("GET /api/v1/admin/overview", s.handleAdminOverview)
-	s.mux.HandleFunc("GET /api/v1/admin/rooms", s.handleAdminRooms)
-	s.mux.HandleFunc("DELETE /api/v1/admin/rooms/{code}", s.handleAdminCloseRoom)
-	s.mux.HandleFunc("GET /api/v1/admin/users", s.handleAdminUsers)
-	s.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", s.handleAdminUpdateUser)
-	s.mux.HandleFunc("GET /api/v1/admin/games", s.handleAdminGames)
+	s.mux.HandleFunc("GET /api/v1/guest/game", s.handleGetGuestGame)
+	s.mux.HandleFunc("PUT /api/v1/guest/game", s.handleSaveGuestGame)
+	s.mux.HandleFunc("DELETE /api/v1/guest/game", s.handleDeleteGuestGame)
+	s.mux.HandleFunc("POST /api/v1/verify/turnstile", s.handleVerifyTurnstile)
+	s.mux.HandleFunc("POST /api/v1/analytics/event", s.handleRecordAnalyticsEvent)
+	if s.cfg.AdminEnabled && (s.cfg.AppEnv == "development" || s.cfg.AppEnv == "management") {
+		s.mux.HandleFunc("GET /api/v1/admin/overview", s.handleAdminOverview)
+		s.mux.HandleFunc("GET /api/v1/admin/rooms", s.handleAdminRooms)
+		s.mux.HandleFunc("DELETE /api/v1/admin/rooms/{code}", s.handleAdminCloseRoom)
+		s.mux.HandleFunc("GET /api/v1/admin/users", s.handleAdminUsers)
+		s.mux.HandleFunc("PATCH /api/v1/admin/users/{id}", s.handleAdminUpdateUser)
+		s.mux.HandleFunc("GET /api/v1/admin/users/{id}/sessions", s.handleAdminUserSessions)
+		s.mux.HandleFunc("POST /api/v1/admin/users/{id}/revoke-sessions", s.handleAdminRevokeUserSessions)
+		s.mux.HandleFunc("DELETE /api/v1/admin/users/{id}/sessions/{prefix}", s.handleAdminRevokeSingleSession)
+		s.mux.HandleFunc("GET /api/v1/admin/audit-logs", s.handleAdminAuditLogs)
+		s.mux.HandleFunc("GET /api/v1/admin/analytics", s.handleAdminAnalytics)
+		s.mux.HandleFunc("GET /api/v1/admin/games", s.handleAdminGames)
+	}
 	s.mux.HandleFunc("GET /ws/analyze", s.handleWebSocket)
 	s.mux.HandleFunc("GET /ws/game/{code}", s.handleGameWebSocket)
 	s.mux.HandleFunc("GET /ws/lobby", s.handleLobbyWebSocket)
+	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	})
 	if s.frontendProxy != nil {
 		s.mux.Handle("/", s.frontendProxy)
 	} else {
@@ -199,7 +241,7 @@ func (s *Server) withMiddleware(next http.Handler) http.Handler {
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Admin-Key")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Idempotency-Key, X-Admin-Key, X-Admin-TOTP")
 		}
 
 		if r.Method == http.MethodOptions {

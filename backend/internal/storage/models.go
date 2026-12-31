@@ -42,21 +42,50 @@ func (e *DuplicateError) Unwrap() error {
 }
 
 type User struct {
+	ID                    string `json:"id"`
+	AuthProvider          string `json:"authProvider"`
+	ExternalID            string `json:"externalId,omitempty"`
+	Username              string `json:"username,omitempty"`
+	Email                 string `json:"email,omitempty"`
+	DisplayName           string `json:"displayName"`
+	PlanTier              string `json:"planTier"`
+	Elo                   *int   `json:"elo,omitempty"`
+	GamesPlayed           int    `json:"gamesPlayed"`
+	Wins                  int    `json:"wins"`
+	Losses                int    `json:"losses"`
+	Draws                 int    `json:"draws"`
+	Role                  string `json:"role"`
+	AccountStatus         string `json:"accountStatus"`
+	SuspendedUntil        *int64 `json:"suspendedUntil,omitempty"`
+	RestrictionReason     string `json:"restrictionReason,omitempty"`
+	InternalNotes         string `json:"internalNotes,omitempty"`
+	AnalysisLimitOverride *int   `json:"analysisLimitOverride,omitempty"`
+	StorageLimitOverride  *int64 `json:"storageLimitOverride,omitempty"`
+	LastActiveAt          int64  `json:"lastActiveAt"`
+	IsBanned              bool   `json:"isBanned"`
+	CreatedAt             int64  `json:"createdAt"`
+	UpdatedAt             int64  `json:"updatedAt"`
+}
+
+type SessionDeviceRow struct {
+	TokenPrefix string `json:"tokenPrefix"`
+	DeviceInfo  string `json:"deviceInfo"`
+	Browser     string `json:"browser"`
+	OSName      string `json:"osName"`
+	Country     string `json:"country"`
+	LastSeenAt  int64  `json:"lastSeenAt"`
+	ExpiresAt   int64  `json:"expiresAt"`
+	CreatedAt   int64  `json:"createdAt"`
+}
+
+type AdminAuditLogRow struct {
 	ID           string `json:"id"`
-	AuthProvider string `json:"authProvider"`
-	ExternalID   string `json:"externalId,omitempty"`
-	Username     string `json:"username,omitempty"`
-	DisplayName  string `json:"displayName"`
-	PlanTier     string `json:"planTier"`
-	Elo          *int   `json:"elo,omitempty"`
-	GamesPlayed  int    `json:"gamesPlayed"`
-	Wins         int    `json:"wins"`
-	Losses       int    `json:"losses"`
-	Draws        int    `json:"draws"`
-	Role         string `json:"role"`
-	IsBanned     bool   `json:"isBanned"`
+	ActorID      string `json:"actorId"`
+	Action       string `json:"action"`
+	TargetUserID string `json:"targetUserId,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	Outcome      string `json:"outcome"`
 	CreatedAt    int64  `json:"createdAt"`
-	UpdatedAt    int64  `json:"updatedAt"`
 }
 
 type AuthSession struct {
@@ -255,8 +284,15 @@ type AdminGameListResult struct {
 }
 
 type AdminUpdateUserInput struct {
-	Elo      *int    `json:"elo,omitempty"`
-	PlanTier *string `json:"planTier,omitempty"`
-	Role     *string `json:"role,omitempty"`
-	IsBanned *bool   `json:"isBanned,omitempty"`
+	Elo                   *int    `json:"elo,omitempty"`
+	PlanTier              *string `json:"planTier,omitempty"`
+	Role                  *string `json:"role,omitempty"`
+	IsBanned              *bool   `json:"isBanned,omitempty"`
+	AccountStatus         *string `json:"accountStatus,omitempty"`
+	SuspendedUntil        *int64  `json:"suspendedUntil,omitempty"`
+	RestrictionReason     *string `json:"restrictionReason,omitempty"`
+	InternalNotes         *string `json:"internalNotes,omitempty"`
+	AnalysisLimitOverride *int    `json:"analysisLimitOverride,omitempty"`
+	StorageLimitOverride  *int64  `json:"storageLimitOverride,omitempty"`
+	Reason                string  `json:"reason,omitempty"`
 }

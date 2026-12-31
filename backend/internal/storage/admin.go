@@ -245,6 +245,44 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, in AdminUpda
 	if in.IsBanned != nil {
 		sets = append(sets, "is_banned = ?")
 		args = append(args, boolToInt(*in.IsBanned))
+		if *in.IsBanned {
+			sets = append(sets, "account_status = 'banned'")
+		} else {
+			sets = append(sets, "account_status = 'active'")
+		}
+	}
+	if in.AccountStatus != nil {
+		st := strings.ToLower(strings.TrimSpace(*in.AccountStatus))
+		switch st {
+		case "active", "guest", "restricted", "suspended", "banned", "pending_verification", "deactivated", "deleted":
+			sets = append(sets, "account_status = ?")
+			args = append(args, st)
+			if st == "banned" {
+				sets = append(sets, "is_banned = 1")
+			} else if st == "active" {
+				sets = append(sets, "is_banned = 0")
+			}
+		}
+	}
+	if in.SuspendedUntil != nil {
+		sets = append(sets, "suspended_until = ?")
+		args = append(args, *in.SuspendedUntil)
+	}
+	if in.RestrictionReason != nil {
+		sets = append(sets, "restriction_reason = ?")
+		args = append(args, truncateRunes(*in.RestrictionReason, 240))
+	}
+	if in.InternalNotes != nil {
+		sets = append(sets, "internal_notes = ?")
+		args = append(args, truncateRunes(*in.InternalNotes, 2000))
+	}
+	if in.AnalysisLimitOverride != nil {
+		sets = append(sets, "analysis_limit_override = ?")
+		args = append(args, *in.AnalysisLimitOverride)
+	}
+	if in.StorageLimitOverride != nil {
+		sets = append(sets, "storage_limit_override = ?")
+		args = append(args, *in.StorageLimitOverride)
 	}
 
 	args = append(args, userID)
@@ -252,8 +290,114 @@ func (s *Store) AdminUpdateUser(ctx context.Context, userID string, in AdminUpda
 	if _, err := s.db.ExecContext(ctx, s.rebind(query), args...); err != nil {
 		return nil, err
 	}
-	s.invalidateUserSessions(userID)
+	if (in.IsBanned != nil && *in.IsBanned) || (in.AccountStatus != nil && (*in.AccountStatus == "banned" || *in.AccountStatus == "suspended" || *in.AccountStatus == "deactivated" || *in.AccountStatus == "deleted")) {
+		_, _ = s.RevokeAllUserSessions(ctx, userID)
+	} else {
+		s.invalidateUserSessions(userID)
+	}
 	return s.GetUserByID(ctx, userID)
+}
+
+func (s *Store) RevokeAllUserSessions(ctx context.Context, userID string) (int64, error) {
+	nowMs := s.now().UnixMilli()
+	res, err := s.db.ExecContext(ctx,
+		s.rebind(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`),
+		nowMs, userID,
+	)
+	s.invalidateUserSessions(userID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (s *Store) RevokeSingleSession(ctx context.Context, userID, tokenPrefix string) (bool, error) {
+	prefix := strings.TrimSpace(tokenPrefix)
+	if len(prefix) < 8 {
+		return false, errors.New("invalid session prefix")
+	}
+	nowMs := s.now().UnixMilli()
+	res, err := s.db.ExecContext(ctx,
+		s.rebind(`UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND token_hash LIKE ? AND revoked_at IS NULL`),
+		nowMs, userID, prefix+"%",
+	)
+	s.invalidateUserSessions(userID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (s *Store) ListUserSessions(ctx context.Context, userID string) ([]SessionDeviceRow, error) {
+	nowMs := s.now().UnixMilli()
+	rows, err := s.readDB.QueryContext(ctx,
+		s.rebind(`SELECT token_hash, device_info, browser, os_name, country, last_seen_at, expires_at, created_at
+		 FROM sessions
+		 WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?
+		 ORDER BY created_at DESC LIMIT 25`),
+		userID, nowMs,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]SessionDeviceRow, 0)
+	for rows.Next() {
+		var fullHash string
+		var item SessionDeviceRow
+		if err := rows.Scan(&fullHash, &item.DeviceInfo, &item.Browser, &item.OSName, &item.Country, &item.LastSeenAt, &item.ExpiresAt, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(fullHash) > 12 {
+			item.TokenPrefix = fullHash[:12]
+		} else {
+			item.TokenPrefix = fullHash
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+func (s *Store) RecordAdminAudit(ctx context.Context, actorID, action, targetUserID, reason, outcome string) {
+	_, _ = s.db.ExecContext(ctx,
+		s.rebind(`INSERT INTO admin_audit_logs(id, actor_id, action, target_user_id, reason, outcome, metadata_json, created_at)
+		 VALUES(?, ?, ?, ?, ?, ?, '{}', ?)`),
+		"aud_"+randomHex(10),
+		truncateRunes(actorID, 64),
+		truncateRunes(action, 64),
+		truncateRunes(targetUserID, 64),
+		truncateRunes(reason, 240),
+		truncateRunes(outcome, 32),
+		s.now().UnixMilli(),
+	)
+}
+
+func (s *Store) ListAdminAuditLogs(ctx context.Context, limit int) ([]AdminAuditLogRow, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	rows, err := s.readDB.QueryContext(ctx,
+		s.rebind(`SELECT id, actor_id, action, target_user_id, reason, outcome, created_at
+		 FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?`),
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]AdminAuditLogRow, 0, limit)
+	for rows.Next() {
+		var row AdminAuditLogRow
+		if err := rows.Scan(&row.ID, &row.ActorID, &row.Action, &row.TargetUserID, &row.Reason, &row.Outcome, &row.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (s *Store) AdminListGames(ctx context.Context, search, filter string, limit, offset int) (*AdminGameListResult, error) {

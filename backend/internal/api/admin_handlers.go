@@ -8,25 +8,45 @@ import (
 	"strings"
 	"time"
 
+	"chessuz/backend/internal/security"
 	"chessuz/backend/internal/storage"
 )
 
-func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !s.cfg.AdminEnabled || (s.cfg.AppEnv != "development" && s.cfg.AppEnv != "management") {
+		http.NotFound(w, r)
+		return "", false
+	}
+
+	clientIP := s.limiter.ExtractClientIP(r)
+	if s.adminLimiter != nil && !s.adminLimiter.Allow(clientIP) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many admin requests"})
+		return "", false
+	}
+
+	if s.cfg.AdminTOTPSecret != "" {
+		totpCode := strings.TrimSpace(r.Header.Get("X-Admin-TOTP"))
+		if !security.VerifyTOTP(s.cfg.AdminTOTPSecret, totpCode, time.Now()) {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "mfa verification required"})
+			return "", false
+		}
+	}
+
 	adminKey := strings.TrimSpace(r.Header.Get("X-Admin-Key"))
 	if adminKey != "" && s.cfg.AdminKey != "" {
 		if subtle.ConstantTimeCompare([]byte(adminKey), []byte(s.cfg.AdminKey)) == 1 {
-			return true
+			return "admin_key", true
 		}
 	}
 	if user, err := s.resolveRequestUser(r); err == nil && user != nil && user.Role == "admin" && !user.IsBanned {
-		return true
+		return user.ID, true
 	}
 	writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "admin authorization required"})
-	return false
+	return "", false
 }
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
 
@@ -95,7 +115,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminRooms(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
 	status := r.URL.Query().Get("status")
@@ -107,7 +127,8 @@ func (s *Server) handleAdminRooms(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminCloseRoom(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 	code := r.PathValue("code")
@@ -116,11 +137,14 @@ func (s *Server) handleAdminCloseRoom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "room not found"})
 		return
 	}
+	if s.store != nil {
+		s.store.RecordAdminAudit(r.Context(), actor, "room_force_closed", strings.ToUpper(code), "admin force close", "ok")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"closed": true, "code": strings.ToUpper(code)})
 }
 
 func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
 	if s.store == nil {
@@ -141,7 +165,8 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
 		return
 	}
 	if s.store == nil {
@@ -163,11 +188,101 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to update user"})
 		return
 	}
+	s.store.RecordAdminAudit(r.Context(), actor, "user_updated", id, payload.Reason, "ok")
 	writeJSON(w, http.StatusOK, updated)
 }
 
+func (s *Server) handleAdminUserSessions(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	id := r.PathValue("id")
+	items, err := s.store.ListUserSessions(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load sessions"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleAdminRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	id := r.PathValue("id")
+	count, err := s.store.RevokeAllUserSessions(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to revoke sessions"})
+		return
+	}
+	s.store.RecordAdminAudit(r.Context(), actor, "sessions_revoked_all", id, "emergency revoke", "ok")
+	writeJSON(w, http.StatusOK, map[string]any{"revoked": count})
+}
+
+func (s *Server) handleAdminRevokeSingleSession(w http.ResponseWriter, r *http.Request) {
+	actor, ok := s.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	id := r.PathValue("id")
+	prefix := r.PathValue("prefix")
+	revoked, err := s.store.RevokeSingleSession(r.Context(), id, prefix)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.RecordAdminAudit(r.Context(), actor, "session_revoked_single", id, prefix, "ok")
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": revoked})
+}
+
+func (s *Server) handleAdminAuditLogs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	items, err := s.store.ListAdminAuditLogs(r.Context(), limit)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load audit logs"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleAdminAnalytics(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+	if s.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "storage unavailable"})
+		return
+	}
+	report, err := s.store.GetAdminAnalytics(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load analytics"})
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 func (s *Server) handleAdminGames(w http.ResponseWriter, r *http.Request) {
-	if !s.requireAdmin(w, r) {
+	if _, ok := s.requireAdmin(w, r); !ok {
 		return
 	}
 	if s.store == nil {

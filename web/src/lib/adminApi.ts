@@ -119,6 +119,85 @@ export interface AdminGameRow extends GameSummaryItem {
   ownerName: string;
 }
 
+export interface AdminAuditLogRow {
+  id: string;
+  actorId: string;
+  action: string;
+  targetUserId?: string;
+  reason?: string;
+  outcome: string;
+  createdAt: number;
+}
+
+export interface AdminFunnelStep {
+  eventName: string;
+  uniqueSessions: number;
+  conversionPct: number;
+  dropOffPct: number;
+}
+
+export interface AdminAnalyticsReport {
+  totalEvents: number;
+  uniqueSessions: number;
+  verifiedSessions: number;
+  likelyHuman: number;
+  suspectedBots: number;
+  verifiedCrawlers: number;
+  telegramSessions: number;
+  websiteSessions: number;
+  mobileSessions: number;
+  desktopSessions: number;
+  tabletSessions: number;
+  funnel: AdminFunnelStep[];
+}
+
+export async function revokeAllUserSessions(userId: string, adminKey?: string): Promise<number> {
+  const res = await fetch(
+    `${getApiBase()}/api/v1/admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+    {
+      method: "POST",
+      headers: buildAdminHeaders(adminKey),
+      credentials: "include",
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Revoke failed: ${res.status}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  return Number(data.revoked || 0);
+}
+
+export async function fetchAdminAnalytics(adminKey?: string): Promise<AdminAnalyticsReport> {
+  const res = await fetch(`${getApiBase()}/api/v1/admin/analytics`, {
+    headers: buildAdminHeaders(adminKey),
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (res.status === 401) {
+    throw new Error("UNAUTHORIZED");
+  }
+  if (!res.ok) {
+    throw new Error(`Analytics failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+export async function fetchAdminAuditLogs(adminKey?: string): Promise<AdminAuditLogRow[]> {
+  const res = await fetch(`${getApiBase()}/api/v1/admin/audit-logs?limit=40`, {
+    headers: buildAdminHeaders(adminKey),
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (res.status === 401) {
+    throw new Error("UNAUTHORIZED");
+  }
+  if (!res.ok) {
+    throw new Error(`Audit logs failed: ${res.status}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  return Array.isArray(data.items) ? data.items : [];
+}
+
 export async function fetchAdminOverview(adminKey?: string): Promise<AdminOverviewResponse> {
   const res = await fetch(`${getApiBase()}/api/v1/admin/overview`, {
     headers: buildAdminHeaders(adminKey),

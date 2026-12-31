@@ -49,7 +49,11 @@ type Config struct {
 	TelegramPollTimeout   time.Duration
 	KeepAliveURL          string
 	KeepAliveInterval     time.Duration
+	AppEnv                string
+	AdminEnabled          bool
 	AdminKey              string
+	AdminTOTPSecret       string
+	TurnstileSecret       string
 }
 
 func Load() Config {
@@ -66,9 +70,19 @@ func Load() Config {
 
 	defaultListen := "127.0.0.1:8080"
 	defaultFrontend := "http://127.0.0.1:3000"
+	defaultEnv := "development"
 	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
 		defaultListen = "0.0.0.0:" + port
 		defaultFrontend = ""
+		defaultEnv = "production"
+	}
+	if strings.TrimSpace(os.Getenv("RENDER")) != "" {
+		defaultEnv = "production"
+	}
+	appEnv := strings.ToLower(envString("CHESSUZ_ENV", defaultEnv))
+	adminEnabled := false
+	if appEnv == "development" || appEnv == "management" {
+		adminEnabled = envBool("CHESSUZ_ADMIN_ENABLED", true)
 	}
 	frontendURL := envString("CHESSUZ_FRONTEND_URL", defaultFrontend)
 	if strings.EqualFold(frontendURL, "none") {
@@ -115,7 +129,11 @@ func Load() Config {
 		TelegramPollTimeout:   time.Duration(envInt("TELEGRAM_POLL_TIMEOUT_SEC", 25, 5, 50)) * time.Second,
 		KeepAliveURL:          envString("CHESSUZ_KEEPALIVE_URL", envString("RENDER_EXTERNAL_URL", "")),
 		KeepAliveInterval:     time.Duration(envInt("CHESSUZ_KEEPALIVE_INTERVAL_SEC", 600, 60, 1800)) * time.Second,
-		AdminKey:              envString("CHESSUZ_ADMIN_KEY", "chessuz-admin-2026"),
+		AppEnv:                appEnv,
+		AdminEnabled:          adminEnabled,
+		AdminKey:              envString("CHESSUZ_ADMIN_KEY", ""),
+		AdminTOTPSecret:       envString("CHESSUZ_ADMIN_TOTP_SECRET", ""),
+		TurnstileSecret:       envString("CLOUDFLARE_TURNSTILE_SECRET", ""),
 	}
 }
 

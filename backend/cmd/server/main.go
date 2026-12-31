@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -93,6 +94,17 @@ func main() {
 			PollTimeout: cfg.TelegramPollTimeout,
 		}, service, importerAdapter{importer: apiServer.Importer()}, collector)
 		bot.SetRoomManager(apiServer.Rooms())
+		bot.SetOnStartEvent(func(chatID int64, refSource string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = store.RecordAnalyticsEvent(ctx, storage.AnalyticsEventInput{
+				SessionID:    "tg_" + strconv.FormatInt(chatID, 10),
+				EventName:    "telegram_start",
+				Source:       refSource,
+				DeviceType:   "mobile",
+				TrafficClass: "likely_human",
+			})
+		})
 		apiServer.SetTelegramStatusProvider(bot.Username)
 		go bot.Start(appCtx)
 	}

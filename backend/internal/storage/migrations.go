@@ -165,6 +165,71 @@ CREATE INDEX IF NOT EXISTS idx_users_elo ON users(elo DESC);
 CREATE INDEX IF NOT EXISTS idx_users_provider ON users(auth_provider, created_at DESC);
 `,
 	},
+	{
+		version: 3,
+		sql: `
+ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE users ADD COLUMN suspended_until BIGINT;
+ALTER TABLE users ADD COLUMN restriction_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN internal_notes TEXT NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN analysis_limit_override INTEGER;
+ALTER TABLE users ADD COLUMN storage_limit_override BIGINT;
+ALTER TABLE users ADD COLUMN last_active_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT '';
+UPDATE users SET account_status = 'guest' WHERE auth_provider = 'guest' AND account_status = 'active';
+UPDATE users SET account_status = 'banned' WHERE is_banned = 1;
+
+ALTER TABLE sessions ADD COLUMN device_info TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN browser TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN os_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN country TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN last_seen_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN revoked_at BIGINT;
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+	id TEXT PRIMARY KEY,
+	actor_id TEXT NOT NULL,
+	action TEXT NOT NULL,
+	target_user_id TEXT NOT NULL DEFAULT '',
+	reason TEXT NOT NULL DEFAULT '',
+	outcome TEXT NOT NULL DEFAULT 'ok',
+	metadata_json TEXT NOT NULL DEFAULT '{}',
+	created_at BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS guest_games (
+	id TEXT PRIMARY KEY,
+	owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	game_json BLOB NOT NULL,
+	analysis_json BLOB,
+	last_activity_at BIGINT NOT NULL,
+	expires_at BIGINT NOT NULL,
+	created_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_guest_games_owner ON guest_games(owner_id);
+CREATE INDEX IF NOT EXISTS idx_guest_games_expires ON guest_games(expires_at);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	user_id TEXT NOT NULL DEFAULT '',
+	event_name TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT 'website',
+	device_type TEXT NOT NULL DEFAULT 'desktop',
+	traffic_class TEXT NOT NULL DEFAULT 'likely_human',
+	dedup_key TEXT NOT NULL DEFAULT '',
+	created_at BIGINT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_analytics_dedup ON analytics_events(dedup_key) WHERE dedup_key <> '';
+CREATE INDEX IF NOT EXISTS idx_analytics_event_time ON analytics_events(event_name, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_analytics_session ON analytics_events(session_id);
+`,
+	},
 }
 
 func adaptMigrationSQL(raw string, isPostgres bool) string {

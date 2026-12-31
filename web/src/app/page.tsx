@@ -16,6 +16,7 @@ import {
   Download,
   FlipVertical2,
   Loader2,
+  Menu,
   Pause,
   Play,
   SlidersHorizontal,
@@ -28,6 +29,7 @@ import {
   WifiOff,
 } from "lucide-react";
 import { AccountModal } from "@/components/AccountModal";
+import { AppSidebar } from "@/components/AppSidebar";
 import { BoardViewport, type BoardArrow, type BoardMoveBadge } from "@/components/BoardViewport";
 import { EngineLinesPanel } from "@/components/EngineLinesPanel";
 import { EvalBar } from "@/components/EvalBar";
@@ -36,8 +38,10 @@ import { GameLibraryView } from "@/components/GameLibraryView";
 import { GameOverviewScreen } from "@/components/GameOverviewScreen";
 import { GameReviewSummary } from "@/components/GameReviewSummary";
 import { ImportModal } from "@/components/ImportModal";
+import { LeaveGameModal } from "@/components/LeaveGameModal";
 import { MoveExplanationCard } from "@/components/MoveExplanationCard";
 import { MoveHistoryPanel } from "@/components/MoveHistoryPanel";
+import { OnboardingView } from "@/components/OnboardingView";
 import { PlayArena } from "@/components/PlayArena";
 import { getTelegramStartParam, triggerHaptic } from "@/components/TelegramBridge";
 import { TelemetryDrawer } from "@/components/TelemetryDrawer";
@@ -51,6 +55,12 @@ import {
 } from "@/hooks/useGameSync";
 import { fetchHealth, requestFullReview } from "@/lib/api";
 import { isSoundEnabled, setSoundEnabled } from "@/lib/chessSounds";
+import {
+  deleteGuestGame,
+  fetchGuestGame,
+  saveGuestGame,
+  trackAnalyticsEvent,
+} from "@/lib/guestAnalyticsApi";
 import { DICTIONARY } from "@/lib/i18n";
 import {
   requestPersistedReview,
@@ -80,6 +90,10 @@ export default function AnalysisWorkbenchPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"fen" | "pgn" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [reviewStage, setReviewStage] = useState<"summary" | "moves">("moves");
   const [overviewMeta, setOverviewMeta] = useState<{
@@ -123,10 +137,30 @@ export default function AnalysisWorkbenchPage() {
 
   useEffect(() => {
     setSoundOn(isSoundEnabled());
+    try {
+      const savedCollapsed = window.localStorage.getItem("chessuz_sidebar_collapsed_v1");
+      if (savedCollapsed === "1") {
+        setSidebarCollapsed(true);
+      }
+    } catch {}
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
     const params = new URLSearchParams(window.location.search);
+    const hasDeepLink = Boolean(params.get("fen") || params.get("game") || getTelegramStartParam());
+    trackAnalyticsEvent("visitor_session_started");
+    if (window.Telegram?.WebApp?.initData) {
+      trackAnalyticsEvent("telegram_website_opened", "telegram");
+    }
+    if (!hasDeepLink) {
+      try {
+        const seenOnboarding = window.localStorage.getItem("chessuz_onboarded_v1");
+        if (!seenOnboarding) {
+          setShowOnboarding(true);
+          trackAnalyticsEvent("onboarding_viewed");
+        }
+      } catch {}
+    }
     const fenParam = params.get("fen");
     if (fenParam) {
       game.loadFen(fenParam);
@@ -167,6 +201,35 @@ export default function AnalysisWorkbenchPage() {
     if (params.get("fen") || params.get("game")) {
       return;
     }
+
+    if (sync.user?.authProvider === "guest") {
+      void fetchGuestGame().then((serverGuest) => {
+        if (serverGuest?.game && serverGuest.game.plyCount > 0) {
+          skipNextAutoSaveRef.current = true;
+          setShowOnboarding(false);
+          game.loadSavedTree(
+            serverGuest.game.tree,
+            serverGuest.game.lastViewedNodeId || "root",
+            {
+              White: serverGuest.game.whitePlayer,
+              Black: serverGuest.game.blackPlayer,
+              Result: serverGuest.game.result,
+              Date: serverGuest.game.gameDate,
+              Event: serverGuest.game.tournament,
+            },
+            `guest-server-${serverGuest.id}`
+          );
+          if (serverGuest.analysis) {
+            setReview(serverGuest.analysis);
+          }
+          setMode("analyze");
+          trackAnalyticsEvent("game_restored");
+          return;
+        }
+      });
+      return;
+    }
+
     const draft = loadActiveLocalDraft(uid);
     if (draft && draft.payload && draft.payload.plyCount > 0) {
       skipNextAutoSaveRef.current = true;
@@ -379,6 +442,12 @@ export default function AnalysisWorkbenchPage() {
       return;
     }
     const payload = buildSavePayload();
+    if (sync.user.authProvider === "guest") {
+      const timer = window.setTimeout(() => {
+        void saveGuestGame(payload, review);
+      }, 650);
+      return () => window.clearTimeout(timer);
+    }
     sync.scheduleAutoSave(localDraftKey, payload, (rec) => {
       setSavedGameId(rec.id);
       setSavedVersion(rec.version);
@@ -544,11 +613,20 @@ export default function AnalysisWorkbenchPage() {
   );
 
   const handleClearBoard = useCallback(() => {
-    if (game.moves.length > 0 && !confirmClear) {
-      setConfirmClear(true);
-      window.setTimeout(() => setConfirmClear(false), 3000);
+    if (game.moves.length > 0) {
+      setLeaveModalOpen(true);
       return;
     }
+    setConfirmClear(false);
+    setReview(null);
+    setReviewStage("moves");
+    setOverviewMeta(null);
+    autoReviewedLocalKeyRef.current = "";
+    game.resetBoard();
+  }, [game]);
+
+  const handleConfirmLeaveGame = useCallback(async () => {
+    setLeaveModalOpen(false);
     setConfirmClear(false);
     setReview(null);
     setReviewStage("moves");
@@ -562,12 +640,15 @@ export default function AnalysisWorkbenchPage() {
     setGameUserNotes("");
     setLocalDraftKey(`draft_${Date.now()}`);
     setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    if (sync.user?.authProvider === "guest") {
+      await deleteGuestGame();
+    }
     if (sync.user?.id) {
       saveActiveLocalDraft(sync.user.id, null);
     }
     sync.setSyncStatus("idle");
     game.resetBoard();
-  }, [game, confirmClear, sync]);
+  }, [game, sync]);
 
   const handleCopy = useCallback(
     async (kind: "fen" | "pgn") => {
@@ -653,6 +734,15 @@ export default function AnalysisWorkbenchPage() {
       <header className="border-b border-[#1D2431] bg-[#0F131A] shrink-0">
         <div className="max-w-[1380px] mx-auto px-2 sm:px-5 h-11 sm:h-13 flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="md:hidden h-8 w-8 flex items-center justify-center rounded-md border border-[#232B38] bg-[#131822] text-[#CBD5E1] shrink-0 cursor-pointer"
+              aria-label="Open menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
             <div className="hidden sm:flex items-center gap-1.5 shrink-0">
               <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]" />
               <span className="font-semibold text-sm tracking-tight text-[#F8FAFC]">ChessUz</span>
@@ -867,6 +957,34 @@ export default function AnalysisWorkbenchPage() {
         </div>
       </header>
 
+      <div className="flex-1 min-h-0 flex overflow-hidden md:overflow-visible">
+        <AppSidebar
+          mode={mode}
+          lang={lang}
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileSidebarOpen}
+          userName={sync.user?.displayName}
+          userElo={sync.user?.elo}
+          onSelectMode={(next) => setMode(next)}
+          onToggleCollapse={() => {
+            setSidebarCollapsed((prev) => {
+              const next = !prev;
+              try {
+                window.localStorage.setItem("chessuz_sidebar_collapsed_v1", next ? "1" : "0");
+              } catch {}
+              return next;
+            });
+          }}
+          onCloseMobile={() => setMobileSidebarOpen(false)}
+          onOpenImport={() => setImportOpen(true)}
+          onOpenAccount={() => setAccountOpen(true)}
+          onOpenSettings={() => setTelemetryOpen(true)}
+          onOpenOnboarding={() => {
+            setShowOnboarding(true);
+            trackAnalyticsEvent("onboarding_viewed");
+          }}
+        />
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
       {mode === "library" ? (
         <GameLibraryView
           lang={lang}
@@ -1354,6 +1472,30 @@ export default function AnalysisWorkbenchPage() {
         </div>
       </main>
       )}
+        </div>
+      </div>
+
+      {showOnboarding && (
+        <OnboardingView
+          lang={lang}
+          onToggleLang={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
+          onContinue={() => {
+            setShowOnboarding(false);
+            try {
+              window.localStorage.setItem("chessuz_onboarded_v1", "1");
+            } catch {}
+            trackAnalyticsEvent("onboarding_completed");
+          }}
+        />
+      )}
+
+      <LeaveGameModal
+        open={leaveModalOpen}
+        lang={lang}
+        isGuest={!sync.user || sync.user.authProvider === "guest"}
+        onCancel={() => setLeaveModalOpen(false)}
+        onConfirm={() => void handleConfirmLeaveGame()}
+      />
 
       <ImportModal
         open={importOpen}

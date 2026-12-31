@@ -46,16 +46,19 @@ type BotConfig struct {
 }
 
 type Bot struct {
-	cfg        BotConfig
-	service    *analysis.Service
-	rooms      *game.Manager
-	fetcher    GameFetcher
-	metrics    *metrics.Collector
-	httpClient *http.Client
-	pollClient *http.Client
-	username   string
-	limiterMu  sync.Mutex
-	chatLast   map[int64]time.Time
+	cfg          BotConfig
+	service      *analysis.Service
+	rooms        *game.Manager
+	fetcher      GameFetcher
+	metrics      *metrics.Collector
+	onStartEvent func(chatID int64, refSource string)
+	httpClient   *http.Client
+	pollClient   *http.Client
+	username     string
+	limiterMu    sync.Mutex
+	chatLast     map[int64]time.Time
+	chatLang     map[int64]string
+	seenChats    map[int64]bool
 }
 
 type apiResponse struct {
@@ -71,8 +74,15 @@ type botProfile struct {
 }
 
 type updateItem struct {
-	UpdateID int64          `json:"update_id"`
-	Message  *inboundMsg    `json:"message,omitempty"`
+	UpdateID      int64          `json:"update_id"`
+	Message       *inboundMsg    `json:"message,omitempty"`
+	CallbackQuery *callbackQuery `json:"callback_query,omitempty"`
+}
+
+type callbackQuery struct {
+	ID      string      `json:"id"`
+	Message *inboundMsg `json:"message,omitempty"`
+	Data    string      `json:"data"`
 }
 
 type inboundMsg struct {
@@ -90,9 +100,10 @@ type inlineKeyboardMarkup struct {
 }
 
 type inlineKeyboardButton struct {
-	Text   string      `json:"text"`
-	URL    string      `json:"url,omitempty"`
-	WebApp *webAppInfo `json:"web_app,omitempty"`
+	Text         string      `json:"text"`
+	URL          string      `json:"url,omitempty"`
+	CallbackData string      `json:"callback_data,omitempty"`
+	WebApp       *webAppInfo `json:"web_app,omitempty"`
 }
 
 type webAppInfo struct {
@@ -114,8 +125,14 @@ func NewBot(cfg BotConfig, svc *analysis.Service, fetcher GameFetcher, collector
 		pollClient: &http.Client{
 			Timeout: cfg.PollTimeout + 10*time.Second,
 		},
-		chatLast: make(map[int64]time.Time),
+		chatLast:  make(map[int64]time.Time),
+		chatLang:  make(map[int64]string),
+		seenChats: make(map[int64]bool),
 	}
+}
+
+func (b *Bot) SetOnStartEvent(fn func(chatID int64, refSource string)) {
+	b.onStartEvent = fn
 }
 
 func (b *Bot) SetRoomManager(rooms *game.Manager) {
@@ -203,6 +220,11 @@ func (b *Bot) Start(ctx context.Context) {
 			if upd.UpdateID >= offset {
 				offset = upd.UpdateID + 1
 			}
+			if upd.CallbackQuery != nil {
+				cb := upd.CallbackQuery
+				go b.handleCallback(ctx, cb)
+				continue
+			}
 			if upd.Message == nil || strings.TrimSpace(upd.Message.Text) == "" {
 				continue
 			}
@@ -260,8 +282,17 @@ func (b *Bot) handleMessage(ctx context.Context, chatID int64, text string) {
 			b.sendJoinInvite(ctx, chatID, code)
 			return
 		}
+		refSource := "telegram"
+		if strings.HasPrefix(strings.ToLower(arg), "ref_") {
+			refSource = strings.ToLower(strings.TrimSpace(arg))
+		}
+		if b.onStartEvent != nil {
+			b.onStartEvent(chatID, refSource)
+		}
 		b.sendWelcome(ctx, chatID)
-	case "/help", "/app":
+	case "/help":
+		b.sendHelp(ctx, chatID)
+	case "/app":
 		b.sendWelcome(ctx, chatID)
 	case "/play":
 		b.handlePlayCommand(ctx, chatID, arg)
@@ -304,24 +335,170 @@ func (b *Bot) handleMessage(ctx context.Context, chatID int64, text string) {
 	}
 }
 
-func (b *Bot) sendWelcome(ctx context.Context, chatID int64) {
-	msg := "<b>Assalomu alaykum! ChessUz'ga xush kelibsiz</b>\n\n" +
-		"Do'stlaringiz bilan jonli shaxmat o'ynang, o'yin tugagach esa har bir yurishingizni sodda va tushunarli tahlil bilan ko'rib chiqing.\n\n" +
-		"<b>Tezkor imkoniyatlar:</b>\n" +
-		"• <code>/play 3+2</code> — Do'st bilan o'yin xonasi ochish\n" +
-		"• <code>/lichess &lt;username&gt;</code> — Lichess oxirgi o'yiningizni bepul ko'rib chiqish\n" +
-		"• <code>/chesscom &lt;username&gt;</code> — Chess.com oxirgi o'yiningizni bepul ko'rib chiqish\n\n" +
-		"Boshlash uchun quyidagi tugmani bosing:"
-
-	var markup *inlineKeyboardMarkup
-	if strings.HasPrefix(b.cfg.WebAppURL, "https://") {
-		markup = &inlineKeyboardMarkup{
-			InlineKeyboard: [][]inlineKeyboardButton{
-				{{Text: "ChessUz Doskasini Ochish", WebApp: &webAppInfo{URL: b.cfg.WebAppURL}}},
-			},
-		}
+func (b *Bot) getLang(chatID int64) string {
+	b.limiterMu.Lock()
+	defer b.limiterMu.Unlock()
+	if l, ok := b.chatLang[chatID]; ok && l == "en" {
+		return "en"
 	}
-	b.sendTextWithMarkup(ctx, chatID, msg, markup)
+	return "uz"
+}
+
+func (b *Bot) toggleLang(chatID int64) string {
+	b.limiterMu.Lock()
+	defer b.limiterMu.Unlock()
+	if b.chatLang[chatID] == "en" {
+		b.chatLang[chatID] = "uz"
+		return "uz"
+	}
+	b.chatLang[chatID] = "en"
+	return "en"
+}
+
+func (b *Bot) markSeen(chatID int64) bool {
+	b.limiterMu.Lock()
+	defer b.limiterMu.Unlock()
+	already := b.seenChats[chatID]
+	b.seenChats[chatID] = true
+	return already
+}
+
+func (b *Bot) welcomeKeyboard(lang string) *inlineKeyboardMarkup {
+	base := strings.TrimRight(b.cfg.WebAppURL, "/")
+	hasApp := strings.HasPrefix(base, "https://")
+
+	rows := make([][]inlineKeyboardButton, 0, 3)
+	if hasApp {
+		startText := "♟ Tahlilni boshlash"
+		myGamesText := "📚 O'yinlarim"
+		if lang == "en" {
+			startText = "♟ Start Analysis"
+			myGamesText = "📚 My Games"
+		}
+		rows = append(rows, []inlineKeyboardButton{
+			{Text: startText, WebApp: &webAppInfo{URL: base + "/?mode=analyze"}},
+		})
+		rows = append(rows, []inlineKeyboardButton{
+			{Text: myGamesText, WebApp: &webAppInfo{URL: base + "/?mode=library"}},
+			{Text: func() string {
+				if lang == "en" {
+					return "💡 Features"
+				}
+				return "💡 Imkoniyatlar"
+			}(), CallbackData: "cb:features"},
+		})
+	} else {
+		rows = append(rows, []inlineKeyboardButton{
+			{Text: func() string {
+				if lang == "en" {
+					return "💡 Features"
+				}
+				return "💡 Imkoniyatlar"
+			}(), CallbackData: "cb:features"},
+		})
+	}
+
+	langBtn := "🌐 Til: O'zbek"
+	helpBtn := "❓ Yordam"
+	if lang == "en" {
+		langBtn = "🌐 Language: EN"
+		helpBtn = "❓ Help"
+	}
+	rows = append(rows, []inlineKeyboardButton{
+		{Text: langBtn, CallbackData: "cb:lang"},
+		{Text: helpBtn, CallbackData: "cb:help"},
+	})
+	return &inlineKeyboardMarkup{InlineKeyboard: rows}
+}
+
+func (b *Bot) welcomeText(lang string, returning bool) string {
+	if returning {
+		if lang == "en" {
+			return "<b>♟ Welcome back to ChessUz</b>\n\nOpen the board to continue your analysis, review Chess.com / Lichess games, or challenge a friend with <code>/play 3+2</code>."
+		}
+		return "<b>♟ ChessUz'ga qaytganingizdan xursandmiz</b>\n\nTahlilni davom ettirish, Chess.com / Lichess o'yinlaringizni ko'rish yoki <code>/play 3+2</code> bilan do'stingizni chaqirish uchun pastdagi tugmani bosing."
+	}
+
+	if lang == "en" {
+		return "<b>♟ Welcome to ChessUz</b>\n\n" +
+			"Every move has a story. Discover what your games can teach you.\n\n" +
+			"<b>🔍 Deep Chess Analysis</b>\nExplore positions and discover the strongest moves.\n\n" +
+			"<b>🎯 Find Your Mistakes</b>\nIdentify missed opportunities and critical turning points.\n\n" +
+			"<b>🧠 Understand Your Moves</b>\nExplore alternative variations and improve your decisions.\n\n" +
+			"<b>📚 Personal Game Library</b>\nSave your games and continue your analysis whenever you want.\n\n" +
+			"<b>⚡ Start Instantly</b>\nTry chess analysis without creating an account."
+	}
+
+	return "<b>♟ ChessUz'ga xush kelibsiz</b>\n\n" +
+		"Har bir yurishning o'z sababi bor. O'yinlaringiz sizga nimani o'rgatishini kashf qiling.\n\n" +
+		"<b>🔍 Chuqur shaxmat tahlili</b>\nPozitsiyalarni tahlil qiling va eng kuchli davomlarni toping.\n\n" +
+		"<b>🎯 Xatolaringizni aniqlang</b>\nQo'ldan boy berilgan imkoniyatlar va hal qiluvchi lahzalarni ko'ring.\n\n" +
+		"<b>🧠 Yurishlarni tushuning</b>\nMuqobil variantlarni sinab ko'ring va qarorlaringizni kuchaytiring.\n\n" +
+		"<b>📚 Shaxsiy o'yinlar kutubxonasi</b>\nO'yinlaringizni saqlang va istalgan vaqt tahlilni davom ettiring.\n\n" +
+		"<b>⚡ Darhol boshlang</b>\nRo'yxatdan o'tmasdan ham hoziroq sinab ko'rishingiz mumkin."
+}
+
+func (b *Bot) sendWelcome(ctx context.Context, chatID int64) {
+	lang := b.getLang(chatID)
+	returning := b.markSeen(chatID)
+	b.sendTextWithMarkup(ctx, chatID, b.welcomeText(lang, returning), b.welcomeKeyboard(lang))
+}
+
+func (b *Bot) sendHelp(ctx context.Context, chatID int64) {
+	lang := b.getLang(chatID)
+	msg := "<b>❓ ChessUz yordam</b>\n\n" +
+		"• <code>/play 3+2</code> — Do'st bilan jonli o'yin ochish\n" +
+		"• <code>/lichess &lt;username&gt;</code> — Lichess o'yiningizni tahlil qilish\n" +
+		"• <code>/chesscom &lt;username&gt;</code> — Chess.com o'yiningizni tahlil qilish\n" +
+		"• <code>/analyze &lt;FEN&gt;</code> — Pozitsiyani tahlil qilish\n" +
+		"• <code>/review &lt;PGN&gt;</code> — Partiyani to'liq tahlil qilish"
+	if lang == "en" {
+		msg = "<b>❓ ChessUz Help</b>\n\n" +
+			"• <code>/play 3+2</code> — Create a live game room\n" +
+			"• <code>/lichess &lt;username&gt;</code> — Review your latest Lichess game\n" +
+			"• <code>/chesscom &lt;username&gt;</code> — Review your latest Chess.com game\n" +
+			"• <code>/analyze &lt;FEN&gt;</code> — Analyze any FEN position\n" +
+			"• <code>/review &lt;PGN&gt;</code> — Full PGN game review"
+	}
+	b.sendTextWithMarkup(ctx, chatID, msg, b.welcomeKeyboard(lang))
+}
+
+func (b *Bot) handleCallback(ctx context.Context, cb *callbackQuery) {
+	_, _ = b.callAPI(ctx, b.httpClient, "answerCallbackQuery", map[string]any{
+		"callback_query_id": cb.ID,
+	})
+	if cb.Message == nil {
+		return
+	}
+	chatID := cb.Message.Chat.ID
+	switch cb.Data {
+	case "cb:lang":
+		nextLang := b.toggleLang(chatID)
+		_, _ = b.callAPI(ctx, b.httpClient, "editMessageText", map[string]any{
+			"chat_id":      chatID,
+			"message_id":   cb.Message.MessageID,
+			"text":         b.welcomeText(nextLang, false),
+			"parse_mode":   "HTML",
+			"reply_markup": b.welcomeKeyboard(nextLang),
+		})
+	case "cb:features":
+		lang := b.getLang(chatID)
+		msg := "<b>💡 ChessUz imkoniyatlari</b>\n\n" +
+			"• Har bir yurish uchun o'zbekcha tushunarli murabbiy sharhi\n" +
+			"• O'yin tugashi bilan avtomatik Umumiy baholar va aniqlik %\n" +
+			"• Chess.com va Lichess o'yinlarini 1 bosishda yuklash\n" +
+			"• Ro'yxatdan o'tganlarga 300 Elo reyting va jonli xonalar"
+		if lang == "en" {
+			msg = "<b>💡 ChessUz Features</b>\n\n" +
+				"• Human-friendly move explanations grounded in engine lines\n" +
+				"• Instant post-game Overall Summary and accuracy breakdown\n" +
+				"• One-click Chess.com & Lichess game import\n" +
+				"• 300 Elo starting rating for registered players and live rooms"
+		}
+		b.sendTextWithMarkup(ctx, chatID, msg, b.welcomeKeyboard(lang))
+	case "cb:help":
+		b.sendHelp(ctx, chatID)
+	}
 }
 
 func (b *Bot) sendStatus(ctx context.Context, chatID int64) {
