@@ -58,11 +58,16 @@ func main() {
 	}
 	defer pool.Close()
 
-	store, err := storage.Open(cfg.DatabasePath)
+	dbTarget := cfg.DatabasePath
+	if cfg.DatabaseURL != "" {
+		dbTarget = cfg.DatabaseURL
+	}
+	store, err := storage.Open(dbTarget)
 	if err != nil {
 		log.Fatalf("database startup failed: %v", err)
 	}
 	defer store.Close()
+	log.Printf("ChessUz Storage ready | driver=%s", store.Driver())
 
 	cache := analysis.NewCache(cfg.CacheCapacity, cfg.CacheTTL)
 	tbClient := tablebase.NewClient(cfg.EnableRemoteTablebase, cfg.TablebaseBaseURL, cfg.TablebaseTimeout, 4096)

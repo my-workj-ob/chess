@@ -3,6 +3,7 @@ package storage
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -23,8 +24,8 @@ CREATE TABLE IF NOT EXISTS users (
 	display_name TEXT NOT NULL,
 	password_hash TEXT NOT NULL DEFAULT '',
 	plan_tier TEXT NOT NULL DEFAULT 'free',
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
+	created_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_provider_external
@@ -38,8 +39,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username
 CREATE TABLE IF NOT EXISTS sessions (
 	token_hash TEXT PRIMARY KEY,
 	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-	expires_at INTEGER NOT NULL,
-	created_at INTEGER NOT NULL
+	expires_at BIGINT NOT NULL,
+	created_at BIGINT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -48,7 +49,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS games (
 	id TEXT PRIMARY KEY,
 	owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-	version INTEGER NOT NULL DEFAULT 1,
+	version BIGINT NOT NULL DEFAULT 1,
 	title TEXT NOT NULL,
 	white_player TEXT NOT NULL DEFAULT '',
 	black_player TEXT NOT NULL DEFAULT '',
@@ -72,14 +73,14 @@ CREATE TABLE IF NOT EXISTS games (
 	user_notes TEXT NOT NULL DEFAULT '',
 	analysis_status TEXT NOT NULL DEFAULT 'none',
 	analyzed_plies INTEGER NOT NULL DEFAULT 0,
-	white_accuracy REAL,
-	black_accuracy REAL,
+	white_accuracy DOUBLE PRECISION,
+	black_accuracy DOUBLE PRECISION,
 	content_fingerprint TEXT NOT NULL DEFAULT '',
 	tree_json BLOB NOT NULL,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL,
-	last_opened_at INTEGER NOT NULL,
-	deleted_at INTEGER
+	created_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL,
+	last_opened_at BIGINT NOT NULL,
+	deleted_at BIGINT
 );
 
 CREATE INDEX IF NOT EXISTS idx_games_owner_updated
@@ -111,11 +112,11 @@ CREATE TABLE IF NOT EXISTS game_analyses (
 	status TEXT NOT NULL,
 	analyzed_plies INTEGER NOT NULL DEFAULT 0,
 	total_plies INTEGER NOT NULL DEFAULT 0,
-	white_accuracy REAL,
-	black_accuracy REAL,
+	white_accuracy DOUBLE PRECISION,
+	black_accuracy DOUBLE PRECISION,
 	review_json BLOB NOT NULL,
-	created_at INTEGER NOT NULL,
-	updated_at INTEGER NOT NULL
+	created_at BIGINT NOT NULL,
+	updated_at BIGINT NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_game_analyses_unique
@@ -132,7 +133,7 @@ CREATE TABLE IF NOT EXISTS position_analysis_cache (
 	depth INTEGER NOT NULL,
 	multi_pv INTEGER NOT NULL,
 	frame_json BLOB NOT NULL,
-	updated_at INTEGER NOT NULL
+	updated_at BIGINT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_pos_cache_fen_depth
@@ -142,7 +143,7 @@ CREATE TABLE IF NOT EXISTS idempotency_keys (
 	owner_id TEXT NOT NULL,
 	idem_key TEXT NOT NULL,
 	game_id TEXT NOT NULL,
-	created_at INTEGER NOT NULL,
+	created_at BIGINT NOT NULL,
 	PRIMARY KEY (owner_id, idem_key)
 );
 
@@ -151,18 +152,25 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_a
 	},
 }
 
-func runMigrations(db *sql.DB) error {
+func adaptMigrationSQL(raw string, isPostgres bool) string {
+	if !isPostgres {
+		return raw
+	}
+	return strings.ReplaceAll(raw, " BLOB ", " BYTEA ")
+}
+
+func runMigrations(db *sql.DB, isPostgres bool) error {
 	if _, err := db.Exec(`
 CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,
-	applied_at INTEGER NOT NULL
+	applied_at BIGINT NOT NULL
 );`); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
 	for _, m := range migrations {
 		var exists int
-		err := db.QueryRow(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, m.version).Scan(&exists)
+		err := db.QueryRow(rebindSQL(`SELECT COUNT(1) FROM schema_migrations WHERE version = ?`, isPostgres), m.version).Scan(&exists)
 		if err != nil {
 			return fmt.Errorf("check migration %d: %w", m.version, err)
 		}
@@ -174,12 +182,12 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		if err != nil {
 			return fmt.Errorf("begin migration %d: %w", m.version, err)
 		}
-		if _, err := tx.Exec(m.sql); err != nil {
+		if _, err := tx.Exec(adaptMigrationSQL(m.sql, isPostgres)); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("exec migration %d: %w", m.version, err)
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`,
+			rebindSQL(`INSERT INTO schema_migrations(version, applied_at) VALUES(?, ?)`, isPostgres),
 			m.version, time.Now().UnixMilli(),
 		); err != nil {
 			_ = tx.Rollback()

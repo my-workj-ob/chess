@@ -70,8 +70,8 @@ func (s *Store) SaveGame(ctx context.Context, ownerID string, in SaveGameInput) 
 	if in.ID == "" {
 		if idem := strings.TrimSpace(in.IdempotencyKey); idem != "" {
 			var existingID string
-			idemErr := s.db.QueryRowContext(ctx,
-				`SELECT game_id FROM idempotency_keys WHERE owner_id = ? AND idem_key = ?`,
+			idemErr := s.readDB.QueryRowContext(ctx,
+				s.rebind(`SELECT game_id FROM idempotency_keys WHERE owner_id = ? AND idem_key = ?`),
 				ownerID, idem,
 			).Scan(&existingID)
 			if idemErr == nil && existingID != "" {
@@ -95,13 +95,13 @@ func (s *Store) SaveGame(ctx context.Context, ownerID string, in SaveGameInput) 
 			return nil, false, err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO games(
+			s.rebind(`INSERT INTO games(
 				id, owner_id, version, title, white_player, black_player, white_rating, black_rating,
 				result, game_date, time_control, tournament, opening_name, eco_code, source, status,
 				initial_fen, current_fen, preview_fen, ply_count, last_viewed_node_id, board_orientation,
 				is_favorite, user_notes, analysis_status, analyzed_plies, content_fingerprint, tree_json,
 				created_at, updated_at, last_opened_at
-			) VALUES(?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, ?, ?, ?)`,
+			) VALUES(?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', 0, ?, ?, ?, ?, ?)`),
 			newID, ownerID, title,
 			truncateRunes(strings.TrimSpace(in.WhitePlayer), 64),
 			truncateRunes(strings.TrimSpace(in.BlackPlayer), 64),
@@ -126,7 +126,8 @@ func (s *Store) SaveGame(ctx context.Context, ownerID string, in SaveGameInput) 
 
 		if idem := strings.TrimSpace(in.IdempotencyKey); idem != "" {
 			_, _ = tx.ExecContext(ctx,
-				`INSERT OR REPLACE INTO idempotency_keys(owner_id, idem_key, game_id, created_at) VALUES(?, ?, ?, ?)`,
+				s.rebind(`INSERT INTO idempotency_keys(owner_id, idem_key, game_id, created_at) VALUES(?, ?, ?, ?)
+				 ON CONFLICT(owner_id, idem_key) DO UPDATE SET game_id = excluded.game_id, created_at = excluded.created_at`),
 				ownerID, truncateRunes(idem, 96), newID, now,
 			)
 		}
@@ -141,8 +142,8 @@ func (s *Store) SaveGame(ctx context.Context, ownerID string, in SaveGameInput) 
 	var curOwner string
 	var curVersion int64
 	var deletedAt sql.NullInt64
-	err = s.db.QueryRowContext(ctx,
-		`SELECT owner_id, version, deleted_at FROM games WHERE id = ?`,
+	err = s.readDB.QueryRowContext(ctx,
+		s.rebind(`SELECT owner_id, version, deleted_at FROM games WHERE id = ?`),
 		in.ID,
 	).Scan(&curOwner, &curVersion, &deletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -168,13 +169,13 @@ func (s *Store) SaveGame(ctx context.Context, ownerID string, in SaveGameInput) 
 
 	nextVersion := curVersion + 1
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE games SET
+		s.rebind(`UPDATE games SET
 			version = ?, title = ?, white_player = ?, black_player = ?, white_rating = ?, black_rating = ?,
 			result = ?, game_date = ?, time_control = ?, tournament = ?, opening_name = ?, eco_code = ?,
 			source = ?, status = ?, initial_fen = ?, current_fen = ?, preview_fen = ?, ply_count = ?,
 			last_viewed_node_id = ?, board_orientation = ?, is_favorite = ?, user_notes = ?,
 			content_fingerprint = ?, tree_json = ?, updated_at = ?, last_opened_at = ?
-		 WHERE id = ? AND owner_id = ? AND version = ?`,
+		 WHERE id = ? AND owner_id = ? AND version = ?`),
 		nextVersion, title,
 		truncateRunes(strings.TrimSpace(in.WhitePlayer), 64),
 		truncateRunes(strings.TrimSpace(in.BlackPlayer), 64),
@@ -213,8 +214,8 @@ func (s *Store) PatchGame(ctx context.Context, ownerID, gameID string, patch Pat
 	var curOwner string
 	var curVersion int64
 	var deletedAt sql.NullInt64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT owner_id, version, deleted_at FROM games WHERE id = ?`,
+	err := s.readDB.QueryRowContext(ctx,
+		s.rebind(`SELECT owner_id, version, deleted_at FROM games WHERE id = ?`),
 		gameID,
 	).Scan(&curOwner, &curVersion, &deletedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -263,7 +264,7 @@ func (s *Store) PatchGame(ctx context.Context, ownerID, gameID string, patch Pat
 
 	args = append(args, gameID, ownerID, curVersion)
 	query := fmt.Sprintf("UPDATE games SET %s WHERE id = ? AND owner_id = ? AND version = ?", strings.Join(sets, ", "))
-	if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
+	if _, err := s.db.ExecContext(ctx, s.rebind(query), args...); err != nil {
 		return nil, err
 	}
 
@@ -283,12 +284,12 @@ func (s *Store) GetGame(ctx context.Context, ownerID, gameID string, touchOpened
 	var treeBlob []byte
 
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT id, owner_id, version, title, white_player, black_player, white_rating, black_rating,
+		s.rebind(`SELECT id, owner_id, version, title, white_player, black_player, white_rating, black_rating,
 		        result, game_date, time_control, tournament, opening_name, eco_code, source, status,
 		        initial_fen, current_fen, preview_fen, ply_count, last_viewed_node_id, board_orientation,
 		        is_favorite, user_notes, analysis_status, analyzed_plies, white_accuracy, black_accuracy,
 		        content_fingerprint, tree_json, created_at, updated_at, last_opened_at, deleted_at
-		 FROM games WHERE id = ?`,
+		 FROM games WHERE id = ?`),
 		gameID,
 	).Scan(
 		&rec.ID, &rec.OwnerID, &rec.Version, &rec.Title, &rec.WhitePlayer, &rec.BlackPlayer,
@@ -339,7 +340,7 @@ func (s *Store) GetGame(ctx context.Context, ownerID, gameID string, touchOpened
 	if touchOpened && !deletedAt.Valid {
 		now := time.Now().UnixMilli()
 		rec.LastOpenedAt = now
-		_, _ = s.db.ExecContext(ctx, `UPDATE games SET last_opened_at = ? WHERE id = ? AND owner_id = ?`, now, gameID, ownerID)
+		_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE games SET last_opened_at = ? WHERE id = ? AND owner_id = ?`), now, gameID, ownerID)
 	}
 
 	if analysisRec, aErr := s.GetLatestGameAnalysis(ctx, ownerID, gameID); aErr == nil {
@@ -391,11 +392,12 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 
 	countQuery := fmt.Sprintf("SELECT COUNT(1) FROM games WHERE %s", strings.Join(where, " AND "))
 	var totalCount int
-	if err := s.readDB.QueryRowContext(ctx, countQuery, args...).Scan(&totalCount); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, s.rebind(countQuery), args...).Scan(&totalCount); err != nil {
 		return nil, err
 	}
 
 	sortCol := "last_opened_at"
+	isIntSort := true
 	switch q.Sort {
 	case "updated":
 		sortCol = "updated_at"
@@ -403,6 +405,7 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 		sortCol = "created_at"
 	case "accuracy":
 		sortCol = "COALESCE(white_accuracy, black_accuracy, -1)"
+		isIntSort = false
 	}
 
 	cursorWhere := append([]string(nil), where...)
@@ -410,7 +413,11 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 
 	if cVal, cID, ok := decodeCursor(q.Cursor); ok {
 		cursorWhere = append(cursorWhere, fmt.Sprintf("(%s < ? OR (%s = ? AND id < ?))", sortCol, sortCol))
-		cursorArgs = append(cursorArgs, cVal, cVal, cID)
+		var bound any = cVal
+		if isIntSort {
+			bound = int64(cVal)
+		}
+		cursorArgs = append(cursorArgs, bound, bound, cID)
 	}
 
 	listQuery := fmt.Sprintf(
@@ -418,7 +425,7 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 		        result, game_date, time_control, tournament, opening_name, eco_code, source, status,
 		        preview_fen, ply_count, last_viewed_node_id, board_orientation, is_favorite,
 		        analysis_status, analyzed_plies, white_accuracy, black_accuracy,
-		        created_at, updated_at, last_opened_at, deleted_at, %s AS sort_key
+		        created_at, updated_at, last_opened_at, deleted_at, CAST(%s AS DOUBLE PRECISION) AS sort_key
 		 FROM games
 		 WHERE %s
 		 ORDER BY sort_key DESC, id DESC
@@ -428,7 +435,7 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 	)
 	cursorArgs = append(cursorArgs, limit+1)
 
-	rows, err := s.readDB.QueryContext(ctx, listQuery, cursorArgs...)
+	rows, err := s.readDB.QueryContext(ctx, s.rebind(listQuery), cursorArgs...)
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +509,7 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 func (s *Store) SoftDeleteGame(ctx context.Context, ownerID, gameID string) error {
 	now := time.Now().UnixMilli()
 	var curOwner string
-	err := s.db.QueryRowContext(ctx, `SELECT owner_id FROM games WHERE id = ?`, gameID).Scan(&curOwner)
+	err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT owner_id FROM games WHERE id = ?`), gameID).Scan(&curOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -513,7 +520,7 @@ func (s *Store) SoftDeleteGame(ctx context.Context, ownerID, gameID string) erro
 		return ErrForbidden
 	}
 	_, err = s.db.ExecContext(ctx,
-		`UPDATE games SET deleted_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?`,
+		s.rebind(`UPDATE games SET deleted_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?`),
 		now, now, gameID, ownerID,
 	)
 	return err
@@ -522,7 +529,7 @@ func (s *Store) SoftDeleteGame(ctx context.Context, ownerID, gameID string) erro
 func (s *Store) RestoreGame(ctx context.Context, ownerID, gameID string) (*GameSummary, error) {
 	now := time.Now().UnixMilli()
 	var curOwner string
-	err := s.db.QueryRowContext(ctx, `SELECT owner_id FROM games WHERE id = ?`, gameID).Scan(&curOwner)
+	err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT owner_id FROM games WHERE id = ?`), gameID).Scan(&curOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -533,7 +540,7 @@ func (s *Store) RestoreGame(ctx context.Context, ownerID, gameID string) (*GameS
 		return nil, ErrForbidden
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`UPDATE games SET deleted_at = NULL, updated_at = ? WHERE id = ? AND owner_id = ?`,
+		s.rebind(`UPDATE games SET deleted_at = NULL, updated_at = ? WHERE id = ? AND owner_id = ?`),
 		now, gameID, ownerID,
 	); err != nil {
 		return nil, err
@@ -547,7 +554,7 @@ func (s *Store) RestoreGame(ctx context.Context, ownerID, gameID string) (*GameS
 
 func (s *Store) SaveGameAnalysis(ctx context.Context, in SaveAnalysisInput) (*GameAnalysisRecord, error) {
 	var curOwner string
-	err := s.db.QueryRowContext(ctx, `SELECT owner_id FROM games WHERE id = ?`, in.GameID).Scan(&curOwner)
+	err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT owner_id FROM games WHERE id = ?`), in.GameID).Scan(&curOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -573,9 +580,9 @@ func (s *Store) SaveGameAnalysis(ctx context.Context, in SaveAnalysisInput) (*Ga
 	var existingDepth int
 	var existingPlies int
 	var existingStatus string
-	err = s.db.QueryRowContext(ctx,
-		`SELECT id, target_depth, analyzed_plies, status FROM game_analyses
-		 WHERE game_id = ? AND engine_name = ? AND config_hash = ?`,
+	err = s.readDB.QueryRowContext(ctx,
+		s.rebind(`SELECT id, target_depth, analyzed_plies, status FROM game_analyses
+		 WHERE game_id = ? AND engine_name = ? AND config_hash = ?`),
 		in.GameID, in.EngineName, in.ConfigHash,
 	).Scan(&existingID, &existingDepth, &existingPlies, &existingStatus)
 
@@ -588,10 +595,10 @@ func (s *Store) SaveGameAnalysis(ctx context.Context, in SaveAnalysisInput) (*Ga
 	if errors.Is(err, sql.ErrNoRows) {
 		analysisID = "an_" + randomHex(12)
 		if _, insErr := tx.ExecContext(ctx,
-			`INSERT INTO game_analyses(
+			s.rebind(`INSERT INTO game_analyses(
 				id, game_id, owner_id, engine_name, engine_version, config_hash, target_depth,
 				status, analyzed_plies, total_plies, white_accuracy, black_accuracy, review_json, created_at, updated_at
-			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			analysisID, in.GameID, in.OwnerID, in.EngineName, in.EngineVersion, in.ConfigHash,
 			in.TargetDepth, status, in.AnalyzedPlies, in.TotalPlies,
 			nullableFloat(in.WhiteAccuracy), nullableFloat(in.BlackAccuracy),
@@ -607,10 +614,10 @@ func (s *Store) SaveGameAnalysis(ctx context.Context, in SaveAnalysisInput) (*Ga
 		shouldSkipDowngrade := existingStatus == "complete" && status != "complete" && in.AnalyzedPlies < existingPlies && in.TargetDepth <= existingDepth
 		if !shouldSkipDowngrade {
 			if _, updErr := tx.ExecContext(ctx,
-				`UPDATE game_analyses SET
+				s.rebind(`UPDATE game_analyses SET
 					engine_version = ?, target_depth = ?, status = ?, analyzed_plies = ?, total_plies = ?,
 					white_accuracy = ?, black_accuracy = ?, review_json = ?, updated_at = ?
-				 WHERE id = ?`,
+				 WHERE id = ?`),
 				in.EngineVersion, maxInt(existingDepth, in.TargetDepth), status,
 				in.AnalyzedPlies, in.TotalPlies,
 				nullableFloat(in.WhiteAccuracy), nullableFloat(in.BlackAccuracy),
@@ -623,8 +630,8 @@ func (s *Store) SaveGameAnalysis(ctx context.Context, in SaveAnalysisInput) (*Ga
 	}
 
 	if _, updGameErr := tx.ExecContext(ctx,
-		`UPDATE games SET analysis_status = ?, analyzed_plies = ?, white_accuracy = ?, black_accuracy = ?, updated_at = ?
-		 WHERE id = ? AND owner_id = ?`,
+		s.rebind(`UPDATE games SET analysis_status = ?, analyzed_plies = ?, white_accuracy = ?, black_accuracy = ?, updated_at = ?
+		 WHERE id = ? AND owner_id = ?`),
 		status, in.AnalyzedPlies, nullableFloat(in.WhiteAccuracy), nullableFloat(in.BlackAccuracy),
 		now, in.GameID, in.OwnerID,
 	); updGameErr != nil {
@@ -643,12 +650,12 @@ func (s *Store) GetLatestGameAnalysis(ctx context.Context, ownerID, gameID strin
 	var wAcc, bAcc sql.NullFloat64
 	var blob []byte
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT id, game_id, owner_id, engine_name, engine_version, config_hash, target_depth,
+		s.rebind(`SELECT id, game_id, owner_id, engine_name, engine_version, config_hash, target_depth,
 		        status, analyzed_plies, total_plies, white_accuracy, black_accuracy, review_json, created_at, updated_at
 		 FROM game_analyses
 		 WHERE game_id = ? AND owner_id = ?
 		 ORDER BY (CASE WHEN status = 'complete' THEN 1 ELSE 0 END) DESC, target_depth DESC, analyzed_plies DESC, updated_at DESC
-		 LIMIT 1`,
+		 LIMIT 1`),
 		gameID, ownerID,
 	).Scan(
 		&rec.ID, &rec.GameID, &rec.OwnerID, &rec.EngineName, &rec.EngineVersion, &rec.ConfigHash,
@@ -681,7 +688,7 @@ func (s *Store) GetPositionCache(ctx context.Context, cacheKey string, minDepth 
 	var blob []byte
 	var depth int
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT frame_json, depth FROM position_analysis_cache WHERE cache_key = ? AND depth >= ?`,
+		s.rebind(`SELECT frame_json, depth FROM position_analysis_cache WHERE cache_key = ? AND depth >= ?`),
 		cacheKey, minDepth,
 	).Scan(&blob, &depth)
 	if err != nil {
@@ -721,14 +728,14 @@ func (s *Store) PutPositionCache(ctx context.Context, entry PositionCacheEntry) 
 	}
 	now := time.Now().UnixMilli()
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO position_analysis_cache(cache_key, normalized_fen, engine_name, engine_version, depth, multi_pv, frame_json, updated_at)
+		s.rebind(`INSERT INTO position_analysis_cache(cache_key, normalized_fen, engine_name, engine_version, depth, multi_pv, frame_json, updated_at)
 		 VALUES(?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(cache_key) DO UPDATE SET
 			depth = excluded.depth,
 			multi_pv = excluded.multi_pv,
 			frame_json = excluded.frame_json,
 			updated_at = excluded.updated_at
-		 WHERE excluded.depth >= position_analysis_cache.depth`,
+		 WHERE excluded.depth >= position_analysis_cache.depth`),
 		entry.CacheKey, entry.NormalizedFEN, entry.EngineName, entry.EngineVersion,
 		entry.Depth, entry.MultiPV, compressed, now,
 	)
@@ -739,12 +746,12 @@ func (s *Store) findByFingerprint(ctx context.Context, ownerID, fp string) (*Gam
 	var item GameSummary
 	var isFav int
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT id, owner_id, version, title, white_player, black_player, result, game_date,
+		s.rebind(`SELECT id, owner_id, version, title, white_player, black_player, result, game_date,
 		        opening_name, eco_code, source, status, preview_fen, ply_count, last_viewed_node_id,
 		        board_orientation, is_favorite, analysis_status, analyzed_plies, created_at, updated_at, last_opened_at
 		 FROM games
 		 WHERE owner_id = ? AND deleted_at IS NULL AND content_fingerprint = ?
-		 LIMIT 1`,
+		 LIMIT 1`),
 		ownerID, fp,
 	).Scan(
 		&item.ID, &item.OwnerID, &item.Version, &item.Title, &item.WhitePlayer, &item.BlackPlayer,

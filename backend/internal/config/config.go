@@ -42,6 +42,7 @@ type Config struct {
 	MaxReviewPlies        int
 	MaxBodyBytes          int64
 	FrontendUpstreamURL   string
+	DatabaseURL           string
 	DatabasePath          string
 	TelegramBotToken      string
 	TelegramWebAppURL     string
@@ -93,6 +94,7 @@ func Load() Config {
 		MaxReviewPlies:        envInt("CHESSUZ_MAX_REVIEW_PLIES", 240, 20, 600),
 		MaxBodyBytes:          int64(envInt("CHESSUZ_MAX_BODY_BYTES", 131072, 4096, 1048576)),
 		FrontendUpstreamURL:   envString("CHESSUZ_FRONTEND_URL", "http://127.0.0.1:3000"),
+		DatabaseURL:           envString("DATABASE_URL", envString("CHESSUZ_DATABASE_URL", "")),
 		DatabasePath:          envString("CHESSUZ_DB_PATH", detectDefaultDBPath()),
 		TelegramBotToken:      envString("TELEGRAM_BOT_TOKEN", ""),
 		TelegramWebAppURL:     envString("TELEGRAM_WEBAPP_URL", ""),

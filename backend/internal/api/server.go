@@ -261,9 +261,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if s.rooms != nil {
 		activeRooms = s.rooms.ActiveRoomCount()
 	}
+	storageDriver := "none"
+	if s.store != nil {
+		storageDriver = s.store.Driver()
+	}
 	writeJSON(w, statusCode, map[string]any{
 		"status":          statusLabel,
 		"engine":          s.service.Identity(),
+		"storage":         storageDriver,
 		"poolSize":        poolSize,
 		"poolBusy":        poolBusy,
 		"poolHealthy":     poolHealthy,

@@ -12,12 +12,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	_ "modernc.org/sqlite"
 )
 
@@ -37,8 +41,47 @@ type cachedSession struct {
 type Store struct {
 	db           *sql.DB
 	readDB       *sql.DB
+	isPostgres   bool
+	driver       string
 	sessionMu    sync.RWMutex
 	sessionCache map[string]cachedSession
+}
+
+func (s *Store) Driver() string {
+	if s == nil || s.driver == "" {
+		return "sqlite"
+	}
+	return s.driver
+}
+
+func (s *Store) rebind(query string) string {
+	return rebindSQL(query, s.isPostgres)
+}
+
+func rebindSQL(query string, isPostgres bool) string {
+	if !isPostgres {
+		return query
+	}
+	var b strings.Builder
+	b.Grow(len(query) + 32)
+	inSingle := false
+	idx := 1
+	for i := 0; i < len(query); i++ {
+		ch := query[i]
+		if ch == '\'' {
+			inSingle = !inSingle
+			b.WriteByte(ch)
+			continue
+		}
+		if ch == '?' && !inSingle {
+			b.WriteByte('$')
+			b.WriteString(strconv.Itoa(idx))
+			idx++
+			continue
+		}
+		b.WriteByte(ch)
+	}
+	return b.String()
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -46,6 +89,44 @@ func Open(dbPath string) (*Store, error) {
 	if clean == "" {
 		clean = filepath.Join("data", "chessuz.db")
 	}
+
+	lower := strings.ToLower(clean)
+	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
+		pgxCfg, err := pgx.ParseConfig(clean)
+		if err != nil {
+			return nil, fmt.Errorf("parse postgres config: %w", err)
+		}
+		pgxCfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+		dialer := &net.Dialer{Timeout: 6 * time.Second, KeepAlive: 30 * time.Second}
+		pgxCfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", addr)
+		}
+		db := stdlib.OpenDB(*pgxCfg)
+		db.SetMaxOpenConns(20)
+		db.SetMaxIdleConns(5)
+		db.SetConnMaxLifetime(5 * time.Minute)
+		db.SetConnMaxIdleTime(2 * time.Minute)
+
+		pingCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		err = db.PingContext(pingCtx)
+		cancel()
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("ping postgres: %w", err)
+		}
+		if err := runMigrations(db, true); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return &Store{
+			db:           db,
+			readDB:       db,
+			isPostgres:   true,
+			driver:       "postgres",
+			sessionCache: make(map[string]cachedSession, 256),
+		}, nil
+	}
+
 	if clean != ":memory:" && !strings.HasPrefix(clean, "file:") {
 		if dir := filepath.Dir(clean); dir != "" && dir != "." {
 			if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -75,7 +156,7 @@ func Open(dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply pragmas: %w", err)
 	}
-	if err := runMigrations(db); err != nil {
+	if err := runMigrations(db, false); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -101,6 +182,8 @@ func Open(dbPath string) (*Store, error) {
 	return &Store{
 		db:           db,
 		readDB:       readDB,
+		isPostgres:   false,
+		driver:       "sqlite",
 		sessionCache: make(map[string]cachedSession, 256),
 	}, nil
 }
@@ -143,8 +226,8 @@ func (s *Store) CreateGuestSession(ctx context.Context, displayName string) (*Au
 		UpdatedAt:    now,
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-		 VALUES(?, ?, '', '', ?, '', ?, ?, ?)`,
+		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+		 VALUES(?, ?, '', '', ?, '', ?, ?, ?)`),
 		u.ID, u.AuthProvider, u.DisplayName, u.PlanTier, u.CreatedAt, u.UpdatedAt,
 	); err != nil {
 		return nil, err
@@ -168,9 +251,9 @@ func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, dis
 	now := time.Now().UnixMilli()
 
 	var u User
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
-		 FROM users WHERE auth_provider = 'telegram' AND external_id = ?`,
+	err := s.readDB.QueryRowContext(ctx,
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		 FROM users WHERE auth_provider = 'telegram' AND external_id = ?`),
 		extID,
 	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
 
@@ -185,8 +268,8 @@ func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, dis
 			UpdatedAt:    now,
 		}
 		if _, insErr := s.db.ExecContext(ctx,
-			`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-			 VALUES(?, 'telegram', ?, '', ?, '', 'free', ?, ?)`,
+			s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+			 VALUES(?, 'telegram', ?, '', ?, '', 'free', ?, ?)`),
 			u.ID, u.ExternalID, u.DisplayName, u.CreatedAt, u.UpdatedAt,
 		); insErr != nil {
 			return nil, insErr
@@ -196,7 +279,7 @@ func (s *Store) UpsertTelegramSession(ctx context.Context, telegramID int64, dis
 	} else if u.DisplayName != name {
 		u.DisplayName = name
 		u.UpdatedAt = now
-		_, _ = s.db.ExecContext(ctx, `UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`, name, now, u.ID)
+		_, _ = s.db.ExecContext(ctx, s.rebind(`UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?`), name, now, u.ID)
 	}
 
 	return s.issueSession(ctx, u)
@@ -219,7 +302,7 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 	now := time.Now().UnixMilli()
 
 	var existing int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM users WHERE username = ?`, normUser).Scan(&existing); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT COUNT(1) FROM users WHERE username = ?`), normUser).Scan(&existing); err != nil {
 		return nil, err
 	}
 	if existing > 0 {
@@ -228,10 +311,10 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 
 	if strings.TrimSpace(upgradeGuestID) != "" {
 		var prov string
-		err := s.db.QueryRowContext(ctx, `SELECT auth_provider FROM users WHERE id = ?`, upgradeGuestID).Scan(&prov)
+		err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT auth_provider FROM users WHERE id = ?`), upgradeGuestID).Scan(&prov)
 		if err == nil && prov == "guest" {
 			if _, updErr := s.db.ExecContext(ctx,
-				`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?`,
+				s.rebind(`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, updated_at = ? WHERE id = ?`),
 				normUser, name, hash, now, upgradeGuestID,
 			); updErr != nil {
 				return nil, updErr
@@ -255,11 +338,11 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 		UpdatedAt:    now,
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
-		 VALUES(?, 'local', '', ?, ?, ?, 'free', ?, ?)`,
+		s.rebind(`INSERT INTO users(id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at)
+		 VALUES(?, 'local', '', ?, ?, ?, 'free', ?, ?)`),
 		u.ID, u.Username, u.DisplayName, hash, u.CreatedAt, u.UpdatedAt,
 	); err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate key") {
 			return nil, ErrUsernameTaken
 		}
 		return nil, err
@@ -271,9 +354,9 @@ func (s *Store) LoginLocalUser(ctx context.Context, username, password string) (
 	normUser := normalizeUsername(username)
 	var u User
 	var passHash string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at
-		 FROM users WHERE username = ? AND auth_provider = 'local'`,
+	err := s.readDB.QueryRowContext(ctx,
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, password_hash, plan_tier, created_at, updated_at
+		 FROM users WHERE username = ? AND auth_provider = 'local'`),
 		normUser,
 	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &passHash, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -291,8 +374,8 @@ func (s *Store) LoginLocalUser(ctx context.Context, username, password string) (
 func (s *Store) GetUserByID(ctx context.Context, id string) (*User, error) {
 	var u User
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
-		 FROM users WHERE id = ?`,
+		s.rebind(`SELECT id, auth_provider, external_id, username, display_name, plan_tier, created_at, updated_at
+		 FROM users WHERE id = ?`),
 		id,
 	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -330,10 +413,10 @@ func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, err
 	var u User
 	var expiresAt int64
 	err := s.readDB.QueryRowContext(ctx,
-		`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.created_at, u.updated_at, s.expires_at
+		s.rebind(`SELECT u.id, u.auth_provider, u.external_id, u.username, u.display_name, u.plan_tier, u.created_at, u.updated_at, s.expires_at
 		 FROM sessions s
 		 JOIN users u ON u.id = s.user_id
-		 WHERE s.token_hash = ?`,
+		 WHERE s.token_hash = ?`),
 		hash,
 	).Scan(&u.ID, &u.AuthProvider, &u.ExternalID, &u.Username, &u.DisplayName, &u.PlanTier, &u.CreatedAt, &u.UpdatedAt, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -343,7 +426,7 @@ func (s *Store) ResolveSession(ctx context.Context, rawToken string) (*User, err
 		return nil, err
 	}
 	if expiresAt <= nowMs {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
+		_, _ = s.db.ExecContext(ctx, s.rebind(`DELETE FROM sessions WHERE token_hash = ?`), hash)
 		return nil, ErrNotFound
 	}
 
@@ -375,7 +458,7 @@ func (s *Store) DeleteSession(ctx context.Context, rawToken string) error {
 	s.sessionMu.Lock()
 	delete(s.sessionCache, hash)
 	s.sessionMu.Unlock()
-	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
+	_, err := s.db.ExecContext(ctx, s.rebind(`DELETE FROM sessions WHERE token_hash = ?`), hash)
 	return err
 }
 
@@ -384,7 +467,7 @@ func (s *Store) issueSession(ctx context.Context, u User) (*AuthSession, error) 
 	now := time.Now()
 	expiresAt := now.Add(sessionTTL).UnixMilli()
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)`,
+		s.rebind(`INSERT INTO sessions(token_hash, user_id, expires_at, created_at) VALUES(?, ?, ?, ?)`),
 		sha256Hex(rawToken), u.ID, expiresAt, now.UnixMilli(),
 	); err != nil {
 		return nil, err
