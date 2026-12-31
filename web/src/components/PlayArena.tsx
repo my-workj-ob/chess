@@ -527,11 +527,21 @@ export function PlayArena({
     if (autoReviewedRoomRef.current === finishedRoomKey) {
       return;
     }
+    const storageKey = `mirachess_reviewed_room_${finishedRoomKey}`;
+    try {
+      if (window.sessionStorage.getItem(storageKey) === "1") {
+        autoReviewedRoomRef.current = finishedRoomKey;
+        return;
+      }
+    } catch {}
     const timer = window.setTimeout(() => {
       if (autoReviewedRoomRef.current === finishedRoomKey) {
         return;
       }
       autoReviewedRoomRef.current = finishedRoomKey;
+      try {
+        window.sessionStorage.setItem(storageKey, "1");
+      } catch {}
       onAnalyzeGameRef.current(finishedRoomPgn, {
         headline: finishHeadline,
         result: finishedRoomResult,
