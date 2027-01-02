@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Compass } from "lucide-react";
+import { Cpu, Pause, Play } from "lucide-react";
 import { formatScore } from "@/lib/api";
 import { DICTIONARY } from "@/lib/i18n";
 import type { AnalysisFrame, Language } from "@/lib/types";
@@ -9,15 +9,24 @@ import type { AnalysisFrame, Language } from "@/lib/types";
 interface EngineLinesPanelProps {
   frame: AnalysisFrame | null;
   analyzing: boolean;
+  connected: boolean;
+  latencyMs: number | null;
+  enabled: boolean;
   engineName: string;
   lang: Language;
+  onToggle: () => void;
   onPlaySequence: (uciMoves: string[]) => void;
 }
 
 export function EngineLinesPanel({
   frame,
   analyzing,
+  connected,
+  latencyMs,
+  enabled,
+  engineName,
   lang,
+  onToggle,
   onPlaySequence,
 }: EngineLinesPanelProps) {
   const t = DICTIONARY[lang];
@@ -26,52 +35,61 @@ export function EngineLinesPanel({
     : null;
 
   const title = lang === "uz" ? "Tavsiya etilgan yurishlar" : "Suggested Moves";
-  const statusText = analyzing
-    ? lang === "uz"
-      ? "O'ylamoqda..."
-      : "Thinking..."
-    : tbLabel || (lang === "uz" ? "Tayyor" : "Ready");
+  const statusText = !enabled
+    ? (lang === "uz" ? "Pauza" : "Paused")
+    : !connected
+      ? t.reconnecting
+      : analyzing
+        ? (lang === "uz" ? "Hisoblanmoqda" : "Analyzing")
+        : tbLabel || (lang === "uz" ? "Tayyor" : "Ready");
+  const toggleLabel = enabled
+    ? (lang === "uz" ? "Dvijokni to‘xtatish" : "Pause engine")
+    : (lang === "uz" ? "Dvijokni yoqish" : "Start engine");
 
   return (
-    <section className="rounded-lg border border-[#232B38] bg-[#12161E] overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-[#1E2532] bg-[#151A24]">
-        <div className="flex items-center gap-2 min-w-0">
-          <Compass className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-          <span className="text-xs font-semibold text-[#F1F5F9] truncate">{title}</span>
-          {analyzing && (
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-          )}
+    <section className="analysis-panel" aria-label={title}>
+      <div className="analysis-engine-header">
+        <span className="play-icon"><Cpu aria-hidden="true" /></span>
+        <div>
+          <h2>{title}</h2>
+          <p>
+            {engineName}
+            {enabled && connected && frame?.depth ? ` · ${lang === "uz" ? "Chuqurlik" : "Depth"} ${frame.depth}` : ""}
+            {enabled && connected && latencyMs !== null ? ` · ${latencyMs} ms` : ""}
+          </p>
         </div>
-
-        <span className="text-[11px] font-medium text-[#94A3B8] shrink-0">{statusText}</span>
+        <button type="button" className="analysis-button analysis-engine-toggle"
+          onClick={onToggle} aria-label={toggleLabel} title={toggleLabel}>
+          {enabled ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
+        </button>
       </div>
-
-      <div className="divide-y divide-[#1C222E]">
-        {frame && frame.lines.length > 0 ? (
+      <div className="analysis-engine-status" data-online={enabled && connected} role="status">{statusText}</div>
+      <div className="divide-y divide-[#262c40]">
+        {enabled && frame && frame.lines.length > 0 ? (
           frame.lines.map((line) => {
             const scoreStr = formatScore(line.score, frame.outcome);
             const isPositive =
               frame.outcome === "checkmate"
                 ? frame.winner === "w"
-                : line.score.kind === "mate"
-                  ? line.score.value >= 0
-                  : line.score.value >= 0;
+                : line.score.value >= 0;
             const sanList = (line.pvSan && line.pvSan.length > 0 ? line.pvSan : line.pvUci) ?? [];
             const uciList = line.pvUci ?? [];
 
             return (
               <div
                 key={line.rank}
-                className="flex items-center gap-2.5 px-3 py-2 hover:bg-[#181E29] transition-colors"
+                className="analysis-engine-line"
               >
                 <button
                   type="button"
+                  disabled={!uciList[0]}
+                  aria-label={uciList[0] ? (lang === "uz" ? `Variantni boshlash · ${sanList[0]}, ${scoreStr}` : `Start line · ${sanList[0]}, ${scoreStr}`) : undefined}
                   onClick={() => {
                     if (uciList[0]) {
                       onPlaySequence([uciList[0]]);
                     }
                   }}
-                  className={`font-mono text-xs font-semibold px-1.5 py-0.5 rounded min-w-[54px] text-center shrink-0 cursor-pointer ${
+                  className={`font-mono text-xs font-semibold px-1.5 py-0.5 rounded min-w-[54px] text-center shrink-0 cursor-pointer disabled:cursor-default ${
                     isPositive
                       ? "bg-[#E7ECF3] text-[#0F172A]"
                       : "bg-[#232B38] text-[#F1F5F9]"
@@ -92,7 +110,7 @@ export function EngineLinesPanel({
                           onClick={() => onPlaySequence(uciList.slice(0, idx + 1))}
                           className={
                             idx === 0
-                              ? "text-[#F8FAFC] font-semibold hover:text-[#10B981] cursor-pointer"
+                              ? "text-[#F8FAFC] font-semibold hover:text-[#D7C5FF] cursor-pointer"
                               : "text-[#94A3B8] hover:text-[#E2E8F0] cursor-pointer"
                           }
                         >
@@ -110,8 +128,10 @@ export function EngineLinesPanel({
             );
           })
         ) : (
-          <div className="px-3 py-3.5 text-xs text-[#94A3B8]">
-            {analyzing ? statusText : t.enginePaused}
+          <div className="analysis-engine-empty">
+            {!enabled ? (lang === "uz" ? "Variantlarni ko‘rish uchun dvijokni yoqing." : "Start the engine to see suggested lines.")
+              : !connected ? (lang === "uz" ? "Jonli hisoblash uchun ulanish kutilmoqda." : "Waiting for a connection to analyze the position.")
+              : (lang === "uz" ? "Pozitsiya hisoblanmoqda." : "Analyzing the current position.")}
           </div>
         )}
       </div>

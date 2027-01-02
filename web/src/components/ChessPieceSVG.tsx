@@ -1,90 +1,73 @@
-import React from "react";
+import { memo, useId } from "react";
+import type { PieceSymbol } from "chess.js";
 
 interface PieceProps {
   color: "w" | "b";
-  type: "p" | "n" | "b" | "r" | "q" | "k";
+  type: PieceSymbol;
   className?: string;
+  x?: number;
+  y?: number;
+  size?: number;
 }
 
-export function ChessPieceSVG({ color, type, className = "w-full h-full" }: PieceProps) {
+const SHAPES: Record<PieceSymbol, { body: string; details: string; eye?: boolean }> = {
+  p: {
+    body: "M24 8a6 6 0 0 1 4.2 10.3l-.7.6 3.6 2.3v3.3h-2.5c.7 3.2 3 5.6 5.8 8.1V36H13.6v-3.4c2.8-2.5 5.1-4.9 5.8-8.1h-2.5v-3.3l3.6-2.3-.7-.6A6 6 0 0 1 24 8Z",
+    details: "M20 24.5h8M18 33.5h12",
+  },
+  n: {
+    body: "M13 36v-3.5l4-3c3.4-2.5 5.7-5.9 6-10.1l-6.1 5.1-4.3 1.1-4.8-4.2 7.3-12 4.4-2.7 1.6-4.1 5.6 4.6c7.8.7 12.9 7.1 12.4 15.7-.2 4.7-2.3 8.3-4 13.1Z",
+    details: "M27 11c6.2 1.8 8.7 6.7 8 12.5-.5 3-1.7 5.8-3 8M13 20l1.6 1.4",
+    eye: true,
+  },
+  b: {
+    body: "M24 3.5a2.6 2.6 0 0 1 1.8 4.5l-.4.4 5.6 5.5c6 6 4.9 11.9-1 14.8l.8 3.1 3.9 1.8V36H13.3v-2.4l3.9-1.8.8-3.1c-5.9-2.9-7-8.8-1-14.8l5.6-5.5-.4-.4A2.6 2.6 0 0 1 24 3.5Z",
+    details: "m28.7 14.5-7 8.6M18 28.8h12M17.2 32h13.6",
+  },
+  r: {
+    body: "M10 8h7v5h4.5V8h5v5H31V8h7v11l-5.5 4.5 1 7.3 3.2 3V36H11.3v-2.2l3.2-3 1-7.3L10 19Z",
+    details: "M11 19h26M16 23.5h16M16 31h16",
+  },
+  q: {
+    body: "M11 23 7 13a2.5 2.5 0 1 1 3.3-2.3l6.2 7L16 9.8a2.5 2.5 0 1 1 3.6-1.9l4.4 9.3 4.4-9.3A2.5 2.5 0 1 1 32 9.8l-.5 7.9 6.2-7A2.5 2.5 0 1 1 41 13l-4 10-3.4 6.4 1 3 2.1 1.6v2H11.3v-2l2.1-1.6 1-3Z",
+    details: "M12 23q12-4 24 0M15 29.5h18M14 33h20",
+  },
+  k: {
+    body: "M21.5 3.5h5V7H30v4.5h-3.5v3.8a9 9 0 0 1 9.7-2.5c7.3 2.7 6.6 10.4 1.5 14.2l-3.6 2.5.5 2.8 2.1 1.7v2H11.3v-2l2.1-1.7.5-2.8L10.3 27c-5.1-3.8-5.8-11.5 1.5-14.2a9 9 0 0 1 9.7 2.5v-3.8H18V7h3.5Z",
+    details: "M24 16v9M14 29.5q10-3.4 20 0M14 33q10-2.5 20 0",
+  },
+};
+
+export const ChessPieceSVG = memo(function ChessPieceSVG({ color, type, className, x, y, size }: PieceProps) {
+  const shadeId = useId();
   const isWhite = color === "w";
-  const fill = isWhite ? "#F8FAFC" : "#181C24";
-  const stroke = isWhite ? "#1E293B" : "#E2E8F0";
-  const accent = isWhite ? "#CBD5E1" : "#334155";
-  const strokeWidth = isWhite ? "1.6" : "1.5";
+  const { body, details, eye } = SHAPES[type];
 
-  switch (type) {
-    case "k":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M22.5 11.63V6M20 8h5" fill="none" />
-            <path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5" />
-            <path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z" />
-            <path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" fill="none" stroke={accent} />
-          </g>
-        </svg>
-      );
-    case "q":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="6" cy="12" r="2.5" />
-            <circle cx="14" cy="9" r="2.5" />
-            <circle cx="22.5" cy="8" r="2.5" />
-            <circle cx="31" cy="9" r="2.5" />
-            <circle cx="39" cy="12" r="2.5" />
-            <path d="M9 26c8.5-1.5 21-1.5 27 0l2.5-12.5L31 25l-.3-14.1-5.2 13.6-3-14.5-3 14.5-5.2-13.6L14 25 6.5 13.5 9 26z" />
-            <path d="M9 26c0 2 1.5 2 2.5 4 1 1.5 1 1 .5 3.5-1.5 1-1.5 2.5-1.5 2.5-1.5 1.5.5 2.5.5 2.5 6.5 1 16.5 1 23 0 0 0 1.5-1 0-2.5 0 0 .5-1.5-1-2.5-.5-2.5-.5-2 .5-3.5 1-2 2.5-2 2.5-4-8.5-1.5-18.5-1.5-27 0z" />
-            <path d="M11.5 30c3.5-1 18.5-1 22 0M12 33.5c6-1 15-1 21 0" fill="none" stroke={accent} />
-          </g>
-        </svg>
-      );
-    case "r":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 39h27v-3H9v3zM12 36v-4h21v4H12zM11 14V9h4v2h5V9h5v2h5V9h4v5" />
-            <path d="M34 14l-3 3H14l-3-3" />
-            <path d="M31 17v12.5H14V17" />
-            <path d="M31 29.5l1.5 2.5h-20l1.5-2.5" />
-            <path d="M11 14h23" fill="none" stroke={accent} />
-          </g>
-        </svg>
-      );
-    case "b":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 36c3.39-.97 10.11.43 13.5-2 3.39 2.43 10.11 1.03 13.5 2 0 0 1.65.54 3 2-.68.97-1.65.99-3 .5-3.39-.97-10.11.46-13.5-1-3.39 1.46-10.11.03-13.5 1-1.35.49-2.32.47-3-.5 1.35-1.46 3-2 3-2z" />
-            <path d="M15 32c2.5 2.5 12.5 2.5 15 0 .5-1.5 0-2 0-2 0-2.5-2.5-4-2.5-4 5.5-1.5 6-11.5-5-15.5-11 4-10.5 14-5 15.5 0 0-2.5 1.5-2.5 4 0 0-.5.5 0 2z" />
-            <circle cx="22.5" cy="8" r="2.5" />
-            <path d="M17.5 26h10M15 30h15M22.5 15.5v5M20 18h5" fill="none" stroke={accent} />
-          </g>
-        </svg>
-      );
-    case "n":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <g fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M22 10c10.5 1 16.5 8 16 29H15c0-9 10-6.5 8-21" />
-            <path d="M24 18c.38 2.91-5.55 7.37-8 9-3 2-2.82 4.34-5 4-1.042-.94 1.41-3.04 0-3-1 0 .19 1.23-1 2-1 0-4.003 1-4-4 0-2 6-12 6-12s1.89-1.9 2-3.5c-.73-.994-.5-2-.5-3 1-1 3 2.5 3 2.5h2s.78-1.992 2.5-3c1 0 1 3 1 3" />
-            <circle cx="15" cy="15.5" r="1.2" fill={stroke} />
-          </g>
-        </svg>
-      );
-    case "p":
-      return (
-        <svg viewBox="0 0 45 45" className={className} aria-hidden="true">
-          <path
-            d="M22.5 9c-2.21 0-4 1.79-4 4 0 .89.29 1.71.78 2.38C17.33 16.5 16 18.59 16 21c0 2.03.94 3.84 2.41 5.03-3 1.06-7.41 5.55-7.41 13.47h23c0-7.92-4.41-12.41-7.41-13.47 1.47-1.19 2.41-3 2.41-5.03 0-2.41-1.33-4.5-3.28-5.62.49-.67.78-1.49.78-2.38 0-2.21-1.79-4-4-4z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth={strokeWidth}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-  }
-}
+  return (
+    <svg
+      x={x}
+      y={y}
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      className={className ?? (size === undefined ? "w-full h-full" : undefined)}
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={shadeId} x1="0" x2="1" y1="0" y2="1" gradientUnits="objectBoundingBox">
+          <stop stopColor={isWhite ? "#FFF9E9" : "#45496B"} />
+          <stop offset="1" stopColor={isWhite ? "#DCD0BA" : "#141726"} />
+        </linearGradient>
+      </defs>
+      <g stroke={isWhite ? "#29243D" : "#E7DDF4"} strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d={body} fill={`url(#${shadeId})`} />
+        <path d="M12.8 36h22.4l3.1 3.4v3.5H9.7v-3.5Z" fill={`url(#${shadeId})`} />
+      </g>
+      <g fill="none" stroke={isWhite ? "#76664F" : "#A7ACCF"} strokeWidth="1.4" strokeLinecap="round">
+        <path d={details} />
+        <path d="M13 39.5h22" />
+      </g>
+      {eye && <circle cx="18.3" cy="13.4" r="1.55" fill={isWhite ? "#29243D" : "#F1E8F9"} />}
+    </svg>
+  );
+});

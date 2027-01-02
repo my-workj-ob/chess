@@ -1,162 +1,122 @@
 "use client";
 
-import React from "react";
-import { Compass, Globe, SlidersHorizontal, Sparkles } from "lucide-react";
-import { DICTIONARY } from "@/lib/i18n";
-import type { Language } from "@/lib/types";
+import { Grid2X2, Cpu, Globe, Swords } from "lucide-react";
+import { BOARD_THEMES, DEFAULT_PREFERENCES, type Preferences } from "@/lib/preferences";
+import { CustomSelect } from "./CustomSelect";
 
 interface SettingsViewProps {
-  lang: Language;
-  depth: number;
-  multiPv: number;
-  showArrows: boolean;
-  soundOn: boolean;
-  onChangeDepth: (d: number) => void;
-  onChangeMultiPv: (m: number) => void;
-  onToggleArrows: () => void;
-  onToggleSound: () => void;
-  onToggleLang: () => void;
+  values: Preferences;
+  status: "local" | "loading" | "saving" | "saved" | "offline";
+  accountName?: string;
+  onOpenAccount: () => void;
+  onChange: (values: Partial<Preferences>) => void;
   onOpenOnboarding: () => void;
 }
 
-const PRECISION_LEVELS = [
-  { depth: 14, labelUz: "Tez", labelEn: "Fast" },
-  { depth: 18, labelUz: "Muvozanatli", labelEn: "Balanced" },
-  { depth: 22, labelUz: "Chuqur", labelEn: "Deep" },
-];
+type ToggleKey = { [K in keyof Preferences]: Preferences[K] extends boolean ? K : never }[keyof Preferences];
 
-export function SettingsView({
-  lang,
-  depth,
-  multiPv,
-  showArrows,
-  soundOn,
-  onChangeDepth,
-  onChangeMultiPv,
-  onToggleArrows,
-  onToggleSound,
-  onToggleLang,
-  onOpenOnboarding,
-}: SettingsViewProps) {
-  const t = DICTIONARY[lang];
+export function SettingsView({ values, status, accountName, onOpenAccount, onChange, onOpenOnboarding }: SettingsViewProps) {
+  const uz = values.lang === "uz";
+  const tr = (from: string, to: string) => uz ? from : to;
+  const statusText = {
+    local: tr("Shu qurilmada saqlanadi", "Saved on this device"),
+    loading: tr("Sozlamalar yuklanmoqda…", "Loading preferences…"),
+    saving: tr("Saqlanmoqda…", "Saving…"),
+    saved: tr("Hisobga saqlandi", "Saved to your account"),
+    offline: tr("Qurilmaga saqlandi. Qayta sinxronlanadi.", "Saved locally. Sync will retry."),
+  };
+
+  function toggle(key: ToggleKey, label: string) {
+    return <label className="settings-row" key={key}><span>{label}</span>
+      <input type="checkbox" checked={values[key]} onChange={(event) => onChange({ [key]: event.target.checked })} />
+    </label>;
+  }
+
+  function select<K extends keyof Preferences>(key: K, label: string, options: readonly (readonly [Preferences[K], string])[]) {
+    return <div className="settings-row" key={key}><span>{label}</span>
+      <CustomSelect<string>
+        ariaLabel={label}
+        size="compact"
+        align="right"
+        value={String(values[key])}
+        onChange={(nextValue) => {
+          const entry = options.find(([value]) => String(value) === nextValue);
+          if (entry) onChange({ [key]: entry[0] });
+        }}
+        options={options.map(([value, name]) => ({ value: String(value), label: name }))}
+      />
+    </div>;
+  }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full max-w-[720px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
-        <div className="flex items-center gap-2">
-          <SlidersHorizontal className="w-4 h-4 text-[#10B981]" />
-          <h1 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">
-            {t.settingsTitle}
-          </h1>
-        </div>
+    <main className="analysis-scroll">
+      <div className="settings-workspace">
+        <header className="settings-heading">
+          <div>
+            <h1>{tr("Sozlamalar", "Settings")}</h1>
+            <p role="status" data-save-status={status}>{statusText[status]}</p>
+          </div>
+          <button className="analysis-button" type="button" onClick={onOpenAccount}>
+            {accountName || tr("Hisobga kirish", "Sign in")}
+          </button>
+        </header>
 
-        <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 sm:p-5 space-y-5">
-          <div className="space-y-2">
-            <div className="text-xs font-medium text-[#CBD5E1]">{t.targetDepth}</div>
-            <div className="grid grid-cols-3 gap-2">
-              {PRECISION_LEVELS.map((lvl) => {
-                const active =
-                  (lvl.depth === 14 && depth <= 15) ||
-                  (lvl.depth === 18 && depth > 15 && depth <= 20) ||
-                  (lvl.depth === 22 && depth > 20);
-                return (
-                  <button
-                    key={lvl.depth}
-                    type="button"
-                    onClick={() => onChangeDepth(lvl.depth)}
-                    className={`h-10 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                      active
-                        ? "border-[#10B981] bg-[#10B981]/18 text-[#34D399]"
-                        : "border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#CBD5E1]"
-                    }`}
-                  >
-                    {lang === "uz" ? lvl.labelUz : lvl.labelEn}
-                  </button>
-                );
+        <div className="settings-grid">
+          <section className="settings-card">
+            <h2><Grid2X2 aria-hidden="true" />{tr("Shaxmat doskasi", "Chessboard")}</h2>
+            <fieldset className="settings-themes">
+              <legend>{tr("Doska ranglari", "Board colors")}</legend>
+              {(Object.keys(BOARD_THEMES) as Preferences["theme"][]).map((theme) => {
+                const [light, dark] = BOARD_THEMES[theme];
+                const name = { mira: tr("Binafsha", "Violet"), slate: tr("Ko‘kimtir", "Slate"), walnut: tr("Yog‘och", "Walnut") }[theme];
+                return <button key={theme} type="button" className="settings-theme" aria-pressed={values.theme === theme}
+                  onClick={() => onChange({ theme })}>
+                  <span aria-hidden="true" style={{ background: `conic-gradient(${dark} 25%, ${light} 0 50%, ${dark} 0 75%, ${light} 0)` }} />
+                  {name}
+                </button>;
               })}
-            </div>
-          </div>
+            </fieldset>
+            {select("orientation", tr("Tahlilda pastki tomon", "Bottom side in analysis"), [
+              ["white", tr("Oqlar", "White")], ["black", tr("Qoralar", "Black")],
+            ])}
+            {toggle("coordinates", tr("Katak koordinatalari", "Square coordinates"))}
+            {toggle("legalMoves", tr("Ruxsat etilgan yurishlarni ko‘rsatish", "Show legal moves"))}
+            {toggle("animations", tr("Donalar animatsiyasi", "Piece animations"))}
+          </section>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-[#CBD5E1]">{t.multiPvCount}</span>
-              <span className="font-mono font-semibold text-[#10B981]">{multiPv}</span>
-            </div>
-            <div className="grid grid-cols-5 gap-1.5">
-              {[1, 2, 3, 4, 5].map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  onClick={() => onChangeMultiPv(count)}
-                  className={`h-9 rounded-lg border font-mono text-xs font-semibold cursor-pointer transition-colors ${
-                    multiPv === count
-                      ? "border-[#10B981] bg-[#10B981]/18 text-[#34D399]"
-                      : "border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#CBD5E1]"
-                  }`}
-                >
-                  {count}
-                </button>
-              ))}
-            </div>
-          </div>
+          <section className="settings-card">
+            <h2><Cpu aria-hidden="true" />{tr("Tahlil va murabbiy", "Analysis and coach")}</h2>
+            {toggle("engineEnabled", tr("Jonli Stockfish tahlili", "Live Stockfish analysis"))}
+            {toggle("showArrows", tr("Tavsiya strelkalari", "Suggested-move arrows"))}
+            {select("depth", tr("Hisoblash chuqurligi", "Analysis depth"), [
+              [14, tr("Tez · 14", "Fast · 14")], [15, "15"], [18, tr("Muvozanatli · 18", "Balanced · 18")], [22, tr("Chuqur · 22", "Deep · 22")],
+            ])}
+            {select("multiPv", tr("Tavsiya variantlari soni", "Suggested lines"), [[1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"]])}
+            {toggle("autoReview", tr("O‘yin tugashi bilan tahlil", "Review finished games automatically"))}
+            {toggle("notifyTelegram", tr("Telegramda hisobot bildirishnomasi", "Telegram review notifications"))}
+          </section>
 
-          <div className="space-y-2">
-            <label
-              htmlFor="settings-arrows-checkbox"
-              className="flex items-center justify-between min-h-[44px] px-3.5 rounded-lg border border-[#222B39] bg-[#151B25] text-xs text-[#E2E8F0] cursor-pointer"
-            >
-              <span>{t.showArrows}</span>
-              <input
-                id="settings-arrows-checkbox"
-                type="checkbox"
-                checked={showArrows}
-                onChange={onToggleArrows}
-                className="w-5 h-5 accent-[#10B981]"
-              />
-            </label>
+          <section className="settings-card">
+            <h2><Swords aria-hidden="true" />{tr("Yangi o‘yin", "New game")}</h2>
+            {select("timeControl", tr("Standart vaqt nazorati", "Default time control"), [
+              ["1+0", "1+0"], ["3+0", "3+0"], ["3+2", "3+2"], ["5+0", "5+0"], ["10+0", "10+0"], ["0+0", tr("Vaqtsiz", "Unlimited")],
+            ])}
+            {select("playSide", tr("Standart rang", "Default color"), [
+              ["white", tr("Oqlar", "White")], ["random", tr("Tasodifiy", "Random")], ["black", tr("Qoralar", "Black")],
+            ])}
+            {toggle("sound", tr("Yurish tovushlari", "Move sounds"))}
+            {toggle("haptics", tr("Telegramda yurish tebranishi", "Move vibration in Telegram"))}
+          </section>
 
-            <label
-              htmlFor="settings-sound-checkbox"
-              className="flex items-center justify-between min-h-[44px] px-3.5 rounded-lg border border-[#222B39] bg-[#151B25] text-xs text-[#E2E8F0] cursor-pointer"
-            >
-              <span>{lang === "uz" ? "Yurish tovushlari" : "Move sound effects"}</span>
-              <input
-                id="settings-sound-checkbox"
-                type="checkbox"
-                checked={soundOn}
-                onChange={onToggleSound}
-                className="w-5 h-5 accent-[#10B981]"
-              />
-            </label>
-
-            <button
-              type="button"
-              onClick={onToggleLang}
-              className="w-full flex items-center justify-between min-h-[44px] px-3.5 rounded-lg border border-[#222B39] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#E2E8F0] cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Globe className="w-4 h-4 text-[#94A3B8]" />
-                <span>{lang === "uz" ? "Interfeys tili" : "Interface language"}</span>
-              </span>
-              <span className="font-mono font-semibold text-[#10B981]">
-                {lang === "uz" ? "O'zbekcha (UZ)" : "English (EN)"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenOnboarding}
-              className="w-full flex items-center justify-between min-h-[44px] px-3.5 rounded-lg border border-[#222B39] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#E2E8F0] cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Compass className="w-4 h-4 text-[#94A3B8]" />
-                <span>{lang === "uz" ? "Tanishuv ekranini qayta ko'rish" : "View welcome guide"}</span>
-              </span>
-              <Sparkles className="w-3.5 h-3.5 text-[#10B981]" />
-            </button>
-          </div>
+          <section className="settings-card">
+            <h2><Globe aria-hidden="true" />{tr("Interfeys", "Interface")}</h2>
+            {select("lang", tr("Til", "Language"), [["uz", "O‘zbekcha"], ["en", "English"]])}
+            {toggle("sidebarCollapsed", tr("Yon menyuni ixcham ko‘rsatish", "Use a compact sidebar"))}
+            <button type="button" className="analysis-button" onClick={onOpenOnboarding}>{tr("Tanishuvni ko‘rish", "View welcome guide")}</button>
+            <button type="button" className="analysis-button" onClick={() => onChange(DEFAULT_PREFERENCES)}>{tr("Standart sozlamalarni tiklash", "Restore default preferences")}</button>
+          </section>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

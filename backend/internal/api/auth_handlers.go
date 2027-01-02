@@ -179,6 +179,10 @@ func (s *Server) handleAuthRegister(w http.ResponseWriter, r *http.Request) {
 
 	sess, err := s.store.RegisterLocalUser(r.Context(), payload.Username, payload.Password, payload.DisplayName, upgradeGuestID)
 	if err != nil {
+		if errors.Is(err, storage.ErrForbidden) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "guest session already converted"})
+			return
+		}
 		if errors.Is(err, storage.ErrUsernameTaken) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
@@ -252,7 +256,10 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if s.store != nil {
 		if tok := s.extractSessionToken(r); tok != "" {
-			_ = s.store.DeleteSession(r.Context(), tok)
+			if err := s.store.DeleteSession(r.Context(), tok); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to end session"})
+				return
+			}
 		}
 	}
 	s.clearSessionCookie(w, r)

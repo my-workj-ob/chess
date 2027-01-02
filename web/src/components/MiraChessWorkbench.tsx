@@ -14,19 +14,16 @@ import {
   CloudOff,
   Copy,
   Download,
+  Ellipsis,
   FlipVertical2,
   Loader2,
   Menu,
-  Pause,
-  Play,
   SlidersHorizontal,
   Swords,
   Trash2,
   User as UserIcon,
   Volume2,
   VolumeX,
-  Wifi,
-  WifiOff,
 } from "lucide-react";
 import { AccountModal } from "@/components/AccountModal";
 import { AppSidebar, type WorkbenchMode } from "@/components/AppSidebar";
@@ -39,7 +36,7 @@ import { EvalGraph } from "@/components/EvalGraph";
 import { GameLibraryView } from "@/components/GameLibraryView";
 import { GameOverviewScreen } from "@/components/GameOverviewScreen";
 import { GameReviewSummary } from "@/components/GameReviewSummary";
-import { ImportView } from "@/components/ImportView";
+import { ImportView, type ImportTab } from "@/components/ImportView";
 import { LeaveGameModal } from "@/components/LeaveGameModal";
 import { MoveExplanationCard } from "@/components/MoveExplanationCard";
 import { MoveHistoryPanel } from "@/components/MoveHistoryPanel";
@@ -51,6 +48,7 @@ import { getTelegramStartParam, triggerHaptic } from "@/components/TelegramBridg
 import { TurnstileVerifier } from "@/components/TurnstileVerifier";
 import { VariationCommentBar } from "@/components/VariationCommentBar";
 import { useAnalysisStream } from "@/hooks/useAnalysisStream";
+import { usePreferences } from "@/hooks/usePreferences";
 import { useChessGame } from "@/hooks/useChessGame";
 import {
   loadActiveLocalDraft,
@@ -58,7 +56,7 @@ import {
   useGameSync,
 } from "@/hooks/useGameSync";
 import { fetchHealth, streamFullReview } from "@/lib/api";
-import { isSoundEnabled, setSoundEnabled } from "@/lib/chessSounds";
+import { setSoundEnabled } from "@/lib/chessSounds";
 import {
   deleteGuestGame,
   fetchGuestGame,
@@ -72,7 +70,7 @@ import {
   type SavedGameRecord,
   type SaveGamePayload,
 } from "@/lib/libraryApi";
-import type { HealthResponse, Language, LiveReviewProgress, ReviewResponse } from "@/lib/types";
+import type { HealthResponse, LiveReviewProgress, ReviewResponse } from "@/lib/types";
 
 export function MiraChessWorkbench({
   initialMode = "play",
@@ -80,14 +78,11 @@ export function MiraChessWorkbench({
   initialMode?: WorkbenchMode;
 }) {
   const [mode, setMode] = useState<WorkbenchMode>(initialMode);
+  const [importTab, setImportTab] = useState<ImportTab>("external");
   const [initialGameCode, setInitialGameCode] = useState<string>("");
   const [initialGameToken, setInitialGameToken] = useState<string>("");
-  const [lang, setLang] = useState<Language>("uz");
-  const [flipped, setFlipped] = useState(false);
-  const [engineEnabled, setEngineEnabled] = useState(true);
-  const [depth, setDepth] = useState(15);
-  const [multiPv, setMultiPv] = useState(2);
-  const [showArrows, setShowArrows] = useState(true);
+  const [flippedOverride, setFlippedOverride] = useState<boolean | null>(null);
+  const [mobileBoardToolsOpen, setMobileBoardToolsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [authGateReason, setAuthGateReason] = useState<AuthGateReason | null>(null);
   const [rightTab, setRightTab] = useState<"moves" | "review">("moves");
@@ -96,15 +91,12 @@ export function MiraChessWorkbench({
   const [reviewLoading, setReviewLoading] = useState(false);
   const [liveReviewProgress, setLiveReviewProgress] = useState<LiveReviewProgress | null>(null);
   const [reviewInBackground, setReviewInBackground] = useState(false);
-  const [notifyTelegram, setNotifyTelegram] = useState(true);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<"fen" | "pgn" | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
-  const [soundOn, setSoundOn] = useState(true);
   const [reviewStage, setReviewStage] = useState<"summary" | "moves">("moves");
   const [overviewMeta, setOverviewMeta] = useState<{
     headline?: string;
@@ -121,7 +113,6 @@ export function MiraChessWorkbench({
   const [localDraftKey, setLocalDraftKey] = useState<string>(() => `draft_${Date.now()}`);
   const [idemKey, setIdemKey] = useState<string>(() => `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
 
-  const asideRef = useRef<HTMLElement | null>(null);
   const restoredUserRef = useRef<string>("");
   const skipNextAutoSaveRef = useRef<boolean>(false);
   const autoReviewedLocalKeyRef = useRef<string>("");
@@ -129,9 +120,17 @@ export function MiraChessWorkbench({
     (meta?: { headline?: string; result?: string; reason?: string }) => Promise<void>
   >(async () => {});
 
-  const t = DICTIONARY[lang];
   const game = useChessGame();
   const sync = useGameSync();
+  const settingsUserId = sync.user && sync.user.authProvider !== "guest" ? sync.user.id : "";
+  const { values: preferences, status: preferencesStatus, update: updatePreferences } = usePreferences(settingsUserId);
+  const { lang, sound: soundOn, showArrows, depth, multiPv, engineEnabled, notifyTelegram, sidebarCollapsed, autoReview } = preferences;
+  const flipped = flippedOverride ?? (preferences.orientation === "black");
+  const t = DICTIONARY[lang];
+  const toggleLanguage = () => updatePreferences({ lang: lang === "uz" ? "en" : "uz" });
+
+  useEffect(() => { setSoundEnabled(soundOn, false); }, [soundOn]);
+  useEffect(() => { document.documentElement.lang = lang; }, [lang]);
 
   const stream = useAnalysisStream({
     fen: game.currentFen,
@@ -146,11 +145,12 @@ export function MiraChessWorkbench({
   });
 
   const navigateMode = useCallback(
-    (nextMode: WorkbenchMode, opts?: { keepGameParam?: boolean; replace?: boolean }) => {
+    (nextMode: WorkbenchMode, opts?: { keepGameParam?: boolean; replace?: boolean; importTab?: ImportTab }) => {
       if (nextMode === "play" && !opts?.keepGameParam) {
         setInitialGameCode("");
         setInitialGameToken("");
       }
+      if (nextMode === "import") setImportTab(opts?.importTab ?? "external");
       setMode(nextMode);
       if (typeof window === "undefined") {
         return;
@@ -207,13 +207,6 @@ export function MiraChessWorkbench({
   }, []);
 
   useEffect(() => {
-    setSoundOn(isSoundEnabled());
-    try {
-      const savedCollapsed = window.localStorage.getItem("chessuz_sidebar_collapsed_v1");
-      if (savedCollapsed === "1") {
-        setSidebarCollapsed(true);
-      }
-    } catch {}
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
     }
@@ -267,9 +260,10 @@ export function MiraChessWorkbench({
     if (!sync.authReady || !uid || restoredUserRef.current === uid) {
       return;
     }
-    restoredUserRef.current = uid;
     const params = new URLSearchParams(window.location.search);
     const savedParam = params.get("saved");
+    if (!savedParam && window.location.pathname !== "/analyze") return;
+    restoredUserRef.current = uid;
     if (savedParam) {
       void fetchLibraryGame(savedParam)
         .then((rec) => {
@@ -331,10 +325,10 @@ export function MiraChessWorkbench({
       setGameSource(draft.payload.source || "manual");
       setGameIsFavorite(Boolean(draft.payload.isFavorite));
       setGameUserNotes(draft.payload.userNotes || "");
-      setFlipped(draft.payload.boardOrientation === "b");
+      setFlippedOverride(draft.payload.boardOrientation === "b");
       setLocalDraftKey(draft.localKey);
     }
-  }, [sync.authReady, sync.user?.id, game]);
+  }, [sync.authReady, sync.user?.id, game, mode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -360,21 +354,15 @@ export function MiraChessWorkbench({
         game.goToPly(game.moves.length);
       } else if (e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setFlipped((v) => !v);
+        setFlippedOverride(!flipped);
       } else if (e.key === " " && tag !== "BUTTON" && tag !== "A") {
         e.preventDefault();
-        setEngineEnabled((v) => !v);
+        updatePreferences({ engineEnabled: !engineEnabled });
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [game, accountOpen, mode]);
-
-  useEffect(() => {
-    if (review && asideRef.current) {
-      asideRef.current.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  }, [game.currentPly, review]);
+  }, [game, accountOpen, mode, flipped, engineEnabled, updatePreferences]);
 
   const validatedReview = useMemo(() => {
     if (!review || review.plies.length === 0 || game.moves.length === 0) {
@@ -582,7 +570,7 @@ export function MiraChessWorkbench({
       setGameSource(rec.source || "manual");
       setGameIsFavorite(rec.isFavorite);
       setGameUserNotes(rec.userNotes || "");
-      setFlipped(rec.boardOrientation === "b");
+      setFlippedOverride(rec.boardOrientation === "b");
       setLocalDraftKey(`saved_${rec.id}`);
       if (rec.latestAnalysis?.review) {
         setReview(rec.latestAnalysis.review);
@@ -725,10 +713,11 @@ export function MiraChessWorkbench({
       pgn: string,
       meta?: { headline?: string; result?: string; reason?: string; source?: string }
     ) => {
+      const loaded = game.loadPgn(pgn, true);
+      if (!loaded.ok) return loaded;
       const effectiveSource = meta?.source || "live";
       setInitialGameCode("");
       setInitialGameToken("");
-      setEngineEnabled(true);
       navigateMode("analyze");
       setReviewStage("summary");
       setOverviewMeta(meta ?? null);
@@ -742,16 +731,12 @@ export function MiraChessWorkbench({
       const newIdem = `idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       setLocalDraftKey(newKey);
       setIdemKey(newIdem);
-      const resLoad = game.loadPgn(pgn, true);
-      if (!resLoad.ok) {
-        setReviewStage("moves");
-        return;
-      }
       await runStreamingReview(pgn, {
         autoSaveNewKey: newKey,
         autoSaveIdem: newIdem,
         autoSaveSource: effectiveSource,
       });
+      return loaded;
     },
     [game, runStreamingReview, navigateMode]
   );
@@ -870,7 +855,7 @@ export function MiraChessWorkbench({
   }, [handleFullReview]);
 
   useEffect(() => {
-    if (!localIsOver || review || reviewLoading) {
+    if (!autoReview || !localIsOver || review || reviewLoading) {
       return;
     }
     if (autoReviewedLocalKeyRef.current === localFinishKey) {
@@ -888,7 +873,7 @@ export function MiraChessWorkbench({
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [localIsOver, review, reviewLoading, localFinishKey, localResult, localReason, t.drawTitle, t.gameOverTitle]);
+  }, [autoReview, localIsOver, review, reviewLoading, localFinishKey, localResult, localReason, t.drawTitle, t.gameOverTitle]);
 
   const topScore = stream.frame?.lines?.[0]?.score;
   const whiteWinPct = stream.frame?.whiteWinPct ?? 50;
@@ -898,15 +883,15 @@ export function MiraChessWorkbench({
       : null;
 
   return (
-    <div className="h-[100dvh] md:min-h-screen md:h-auto overflow-hidden md:overflow-visible overflow-x-hidden flex flex-col bg-[#0B0E13] text-[#E2E8F0] pb-[env(safe-area-inset-bottom)]">
-      <header className="border-b border-[#1D2431] bg-[#0F131A] shrink-0">
-        <div className="w-full px-2.5 md:px-[10px] h-11 sm:h-13 flex items-center justify-between gap-1.5">
+    <div className="workspace-shell h-[100dvh] md:min-h-screen md:h-auto overflow-hidden md:overflow-visible overflow-x-hidden flex flex-col bg-[#0B0E13] text-[#E2E8F0] pb-[env(safe-area-inset-bottom)]">
+      <header inert={showOnboarding || undefined} className="workspace-header border-b shrink-0" data-mode={mode}>
+        <div className="workspace-header-inner w-full flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
               className="md:hidden h-8 w-8 flex items-center justify-center rounded-md border border-[#232B38] bg-[#131822] text-[#CBD5E1] shrink-0 cursor-pointer"
-              aria-label="Open menu"
+              aria-label={lang === "uz" ? "Menyuni ochish" : "Open menu"}
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -914,11 +899,11 @@ export function MiraChessWorkbench({
             <button
               type="button"
               onClick={() => navigateMode("play")}
-              className="hidden sm:flex items-center gap-2 shrink-0 cursor-pointer"
+              className="workspace-brand hidden sm:flex items-center shrink-0 cursor-pointer"
             >
               <img
                 src="/logo.jpg"
-                alt="MiraChess"
+                alt=""
                 width={26}
                 height={26}
                 className="w-[26px] h-[26px] rounded-md object-cover"
@@ -926,10 +911,11 @@ export function MiraChessWorkbench({
               <span className="font-semibold text-sm tracking-tight text-[#F8FAFC]">MiraChess</span>
             </button>
 
-            <div className="inline-flex md:hidden items-center p-0.5 rounded-md border border-[#232B38] bg-[#0B0E13] shrink-0">
+            <div className="workspace-quick-nav inline-flex md:hidden items-center p-0.5 rounded-md border border-[#232B38] bg-[#0B0E13] shrink-0">
               <button
                 type="button"
                 onClick={() => navigateMode("play")}
+                aria-current={mode === "play" ? "page" : undefined}
                 className={`inline-flex items-center gap-1 h-7 px-1.5 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium cursor-pointer transition-colors ${
                   mode === "play"
                     ? "bg-[#10B981]/20 text-[#34D399]"
@@ -942,6 +928,7 @@ export function MiraChessWorkbench({
               <button
                 type="button"
                 onClick={() => navigateMode("analyze")}
+                aria-current={mode === "analyze" ? "page" : undefined}
                 className={`h-7 px-1.5 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium cursor-pointer transition-colors ${
                   mode === "analyze"
                     ? "bg-[#1A2332] text-[#F8FAFC]"
@@ -953,6 +940,7 @@ export function MiraChessWorkbench({
               <button
                 type="button"
                 onClick={() => navigateMode("library")}
+                aria-current={mode === "library" ? "page" : undefined}
                 className={`inline-flex items-center gap-1 h-7 px-1.5 sm:px-2.5 rounded text-[11px] sm:text-xs font-medium cursor-pointer transition-colors ${
                   mode === "library"
                     ? "bg-[#1A2332] text-[#F8FAFC]"
@@ -964,22 +952,6 @@ export function MiraChessWorkbench({
               </button>
             </div>
 
-            {mode === "analyze" && (
-              <div className="hidden lg:flex items-center gap-2 text-xs text-[#94A3B8] truncate">
-                <span className="px-2 py-0.5 rounded bg-[#171D28] border border-[#242D3D] text-[#CBD5E1] text-[11px]">
-                  {phaseLabel}
-                </span>
-                {openingMatch && (
-                  <span className="truncate text-[#CBD5E1]">
-                    <span className="font-mono text-[#F1F5F9] mr-1">{openingMatch.eco}</span>
-                    {lang === "uz" ? openingMatch.nameUz : openingMatch.name}
-                  </span>
-                )}
-                {gameTitle && (
-                  <span className="hidden xl:inline text-[#94A3B8] truncate">• {gameTitle}</span>
-                )}
-              </div>
-            )}
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -1023,21 +995,6 @@ export function MiraChessWorkbench({
 
             {mode === "analyze" && (
               <>
-                <div className="hidden md:flex items-center gap-1.5 px-2 py-1 rounded-md border border-[#1F2735] bg-[#131822] text-[11px] font-mono">
-                  {stream.connected ? (
-                    <Wifi className="w-3 h-3 text-[#10B981]" />
-                  ) : (
-                    <WifiOff className="w-3 h-3 text-[#F59E0B]" />
-                  )}
-                  <span className="text-[#CBD5E1]">
-                    {stream.connected
-                      ? stream.latencyMs !== null
-                        ? `${stream.latencyMs}ms`
-                        : t.connected
-                      : t.reconnecting}
-                  </span>
-                </div>
-
                 <button
                   type="button"
                   onClick={() => navigateMode("import")}
@@ -1054,7 +1011,7 @@ export function MiraChessWorkbench({
             <button
               type="button"
               onClick={() => setAccountOpen(true)}
-              className="inline-flex items-center justify-center gap-1 h-8 px-2 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#F1F5F9] cursor-pointer"
+              className="workspace-account inline-flex items-center justify-center gap-1 h-8 px-2 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs text-[#F1F5F9] cursor-pointer"
               title={sync.user?.displayName || (lang === "uz" ? "Hisob" : "Account")}
               aria-label={lang === "uz" ? "Hisob" : "Account"}
             >
@@ -1071,11 +1028,7 @@ export function MiraChessWorkbench({
 
             <button
               type="button"
-              onClick={() => {
-                const next = !soundOn;
-                setSoundOn(next);
-                setSoundEnabled(next);
-              }}
+              onClick={() => updatePreferences({ sound: !soundOn })}
               className="hidden sm:flex h-8 w-8 items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#CBD5E1] cursor-pointer"
               title={
                 soundOn
@@ -1097,7 +1050,7 @@ export function MiraChessWorkbench({
 
             <button
               type="button"
-              onClick={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
+              onClick={toggleLanguage}
               className="h-8 min-w-[30px] px-1.5 sm:px-2 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] font-mono text-[11px] sm:text-xs font-semibold text-[#F1F5F9] cursor-pointer"
               aria-label={t.toggleLang}
             >
@@ -1108,7 +1061,7 @@ export function MiraChessWorkbench({
               <button
                 type="button"
                 onClick={() => navigateMode("settings")}
-                className="h-8 w-8 flex items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] cursor-pointer"
+                className="workspace-settings h-8 w-8 flex items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] cursor-pointer"
                 aria-label={t.settingsTitle}
               >
                 <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1118,7 +1071,7 @@ export function MiraChessWorkbench({
         </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex overflow-hidden md:overflow-visible">
+      <div inert={showOnboarding || undefined} className="flex-1 min-h-0 flex overflow-hidden md:overflow-visible">
         <AppSidebar
           mode={mode}
           lang={lang}
@@ -1127,15 +1080,7 @@ export function MiraChessWorkbench({
           userName={sync.user?.displayName}
           userElo={sync.user?.elo}
           onSelectMode={(next) => navigateMode(next)}
-          onToggleCollapse={() => {
-            setSidebarCollapsed((prev) => {
-              const next = !prev;
-              try {
-                window.localStorage.setItem("chessuz_sidebar_collapsed_v1", next ? "1" : "0");
-              } catch {}
-              return next;
-            });
-          }}
+          onToggleCollapse={() => updatePreferences({ sidebarCollapsed: !sidebarCollapsed })}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           onOpenImport={() => navigateMode("import")}
           onOpenPricing={() => navigateMode("pricing")}
@@ -1149,20 +1094,26 @@ export function MiraChessWorkbench({
         <div className="flex-1 min-w-0 min-h-0 flex flex-col md:px-[10px]">
       {mode === "coach" ? (
         <CoachDNAView
+          key={sync.user?.id ?? "coach"}
           lang={lang}
+          preferences={preferences}
           userId={sync.user?.id}
           isGuest={!sync.user || sync.user.authProvider === "guest"}
           onRequireAuth={(reason) => setAuthGateReason(reason)}
-          onGoImport={() => navigateMode("import")}
+          onGoImport={() => navigateMode("import", { importTab: "pgn" })}
           onGoAnalyze={() => navigateMode("analyze")}
         />
       ) : mode === "pricing" ? (
         <PricingView lang={lang} />
       ) : mode === "import" ? (
         <ImportView
+          initialTab={importTab}
           lang={lang}
-          onAnalyzePgn={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
+          maxPgnBytes={sync.limits?.maxPgnImportBytes}
+          onAnalyzePgn={handleAnalyzeFinishedGame}
           onLoadPgn={(pgn, src) => {
+            const result = game.loadPgn(pgn);
+            if (!result.ok) return result;
             setReview(null);
             setReviewStage("moves");
             setOverviewMeta(null);
@@ -1173,13 +1124,12 @@ export function MiraChessWorkbench({
             setGameTitleInput("");
             setLocalDraftKey(`import_${Date.now()}`);
             setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-            const res = game.loadPgn(pgn);
-            if (res.ok) {
-              navigateMode("analyze");
-            }
-            return res;
+            navigateMode("analyze");
+            return result;
           }}
           onLoadFen={(fen) => {
+            const result = game.loadFen(fen);
+            if (!result.ok) return result;
             setReview(null);
             setReviewStage("moves");
             setOverviewMeta(null);
@@ -1190,29 +1140,20 @@ export function MiraChessWorkbench({
             setGameTitleInput("");
             setLocalDraftKey(`fen_${Date.now()}`);
             setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
-            const res = game.loadFen(fen);
-            if (res.ok) {
-              navigateMode("analyze");
-            }
-            return res;
+            navigateMode("analyze");
+            return result;
           }}
         />
       ) : mode === "settings" ? (
         <SettingsView
-          lang={lang}
-          depth={depth}
-          multiPv={multiPv}
-          showArrows={showArrows}
-          soundOn={soundOn}
-          onChangeDepth={setDepth}
-          onChangeMultiPv={setMultiPv}
-          onToggleArrows={() => setShowArrows((v) => !v)}
-          onToggleSound={() => {
-            const next = !soundOn;
-            setSoundOn(next);
-            setSoundEnabled(next);
+          values={preferences}
+          status={preferencesStatus}
+          accountName={settingsUserId ? sync.user?.displayName : undefined}
+          onOpenAccount={() => setAccountOpen(true)}
+          onChange={(changes) => {
+            if (changes.orientation) setFlippedOverride(null);
+            updatePreferences(changes);
           }}
-          onToggleLang={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
           onOpenOnboarding={() => {
             setShowOnboarding(true);
             trackAnalyticsEvent("onboarding_viewed");
@@ -1220,13 +1161,16 @@ export function MiraChessWorkbench({
         />
       ) : mode === "library" ? (
         <GameLibraryView
+          key={sync.user?.id ?? "library"}
           lang={lang}
           userId={sync.user?.id}
           activeGameId={savedGameId}
           onOpenGame={handleOpenSavedGame}
-          onOpenImport={() => navigateMode("import")}
-          onAnalyzeExternalGame={(pgn, meta) => void handleAnalyzeFinishedGame(pgn, meta)}
+          onOpenImport={() => navigateMode("import", { importTab: "pgn" })}
+          onAnalyzeExternalGame={handleAnalyzeFinishedGame}
           onOpenExternalBoard={(pgn, src) => {
+            const result = game.loadPgn(pgn, true);
+            if (!result.ok) return result;
             setReview(null);
             setReviewStage("moves");
             setOverviewMeta(null);
@@ -1238,12 +1182,13 @@ export function MiraChessWorkbench({
             setLocalDraftKey(`ext_${Date.now()}`);
             setIdemKey(`idem_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
             navigateMode("analyze");
-            game.loadPgn(pgn, true);
+            return result;
           }}
         />
       ) : mode === "play" ? (
         <PlayArena
           lang={lang}
+          preferences={preferences}
           initialGameCode={initialGameCode}
           initialToken={initialGameToken}
           telegramBotUsername={health?.telegramBot}
@@ -1258,7 +1203,7 @@ export function MiraChessWorkbench({
           review={review}
           canNotifyTelegram={sync.user?.authProvider === "telegram"}
           notifyTelegram={notifyTelegram}
-          onToggleNotifyTelegram={() => setNotifyTelegram((v) => !v)}
+          onToggleNotifyTelegram={() => updatePreferences({ notifyTelegram: !notifyTelegram })}
           onRunInBackground={() => {
             setReviewInBackground(true);
             setReviewStage("moves");
@@ -1289,10 +1234,24 @@ export function MiraChessWorkbench({
           }}
         />
       ) : (
-      <main className="flex-1 min-h-0 overflow-hidden md:overflow-visible w-full max-w-[1240px] px-2 md:px-0 py-1.5 sm:py-3 flex flex-col md:block">
-        <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-[minmax(0,550px)_minmax(320px,1fr)] xl:grid-cols-[minmax(0,640px)_minmax(360px,1fr)] gap-2 md:gap-4 md:items-start">
-          <div className="space-y-1.5 md:space-y-2 shrink-0">
-            <div className="md:hidden">
+      <main className="analysis-scroll">
+        <div className="analysis-workspace">
+          <header className="analysis-banner">
+            <div>
+              <h1>{lang === "uz" ? "Shaxmat tahlili" : "Chess analysis"}</h1>
+              <p>
+                {gameTitle && <strong>{gameTitle}</strong>}
+                {openingMatch
+                  ? <span>{openingMatch.eco} · {lang === "uz" ? openingMatch.nameUz : openingMatch.name}</span>
+                  : <span>{stream.frame?.phase && game.currentPly > 0
+                      ? phaseLabel
+                      : (lang === "uz" ? "Doskada yurish qiling yoki partiyani yuklang." : "Make a move or import a game.")}</span>}
+              </p>
+            </div>
+          </header>
+          <div className="analysis-layout">
+          <section className="analysis-board-panel" aria-label={lang === "uz" ? "Tahlil doskasi" : "Analysis board"}>
+            <div className="analysis-eval-horizontal">
               <EvalBar
                 score={topScore}
                 outcome={stream.frame?.outcome}
@@ -1303,8 +1262,8 @@ export function MiraChessWorkbench({
               />
             </div>
 
-            <div className="flex items-stretch justify-center md:justify-start md:gap-2">
-              <div className="hidden md:flex">
+            <div className="analysis-board-frame">
+              <div className="analysis-eval-vertical">
                 <EvalBar
                   score={topScore}
                   outcome={stream.frame?.outcome}
@@ -1316,6 +1275,7 @@ export function MiraChessWorkbench({
               </div>
               <BoardViewport
                 chess={game.chessInstance}
+                preferences={preferences}
                 fen={game.currentFen}
                 lang={lang}
                 flipped={flipped}
@@ -1327,10 +1287,10 @@ export function MiraChessWorkbench({
                 moveBadge={boardMoveBadge}
                 arrows={boardArrows}
                 showArrows={showArrows && engineEnabled}
-                maxWidthClass="max-w-[min(100%,48dvh)] md:max-w-[580px] xl:max-w-[600px]"
+                maxWidthClass="analysis-board"
                 onMove={(from, to, promo) => {
                   const ok = game.makeMove(from, to, promo);
-                  if (ok) {
+                  if (ok && preferences.haptics) {
                     triggerHaptic("light");
                   }
                   return ok;
@@ -1338,117 +1298,71 @@ export function MiraChessWorkbench({
               />
             </div>
 
-            <div className="grid grid-cols-6 gap-1.5 md:hidden">
-              <button
-                type="button"
-                onClick={() => game.goToPly(0)}
-                disabled={!game.inVariation && game.currentPly === 0}
-                className="flex items-center justify-center h-10 rounded-md border border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] disabled:opacity-35 text-[#F1F5F9] cursor-pointer"
-                aria-label={t.firstMove}
-              >
-                <ChevronFirst className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={game.stepBack}
-                disabled={!game.inVariation && game.currentPly === 0}
-                className="flex items-center justify-center h-10 rounded-md border border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] disabled:opacity-35 text-[#F1F5F9] cursor-pointer"
-                aria-label={t.prevMove}
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={game.stepForward}
-                disabled={!game.inVariation && game.currentPly >= game.moves.length}
-                className="flex items-center justify-center h-10 rounded-md border border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] disabled:opacity-35 text-[#F1F5F9] cursor-pointer"
-                aria-label={t.nextMove}
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => game.goToPly(game.moves.length)}
-                disabled={!game.inVariation && game.currentPly >= game.moves.length}
-                className="flex items-center justify-center h-10 rounded-md border border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] disabled:opacity-35 text-[#F1F5F9] cursor-pointer"
-                aria-label={t.lastMove}
-              >
-                <ChevronLast className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setFlipped((v) => !v)}
-                className="flex items-center justify-center h-10 rounded-md border border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] text-[#F1F5F9] cursor-pointer"
-                title={t.flipBoard}
-                aria-label={t.flipBoard}
-              >
-                <FlipVertical2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleClearBoard}
-                className={`flex items-center justify-center h-10 rounded-md border cursor-pointer transition-colors ${
-                  confirmClear
-                    ? "border-[#EF4444] bg-[#EF4444]/20 text-[#FCA5A5]"
-                    : "border-[#252E3E] bg-[#151B25] active:bg-[#1E2736] text-[#94A3B8]"
-                }`}
-                title={confirmClear ? (lang === "uz" ? "Tozalashni tasdiqlash" : "Confirm clear") : t.resetBoard}
-                aria-label={confirmClear ? (lang === "uz" ? "Tozalashni tasdiqlash" : "Confirm clear") : t.resetBoard}
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_minmax(0,1fr)] md:flex md:flex-wrap items-center md:justify-between gap-1.5 md:pl-12">
-              <div className="contents md:flex md:items-center md:gap-1.5">
+            <div className="analysis-toolbar" data-expanded={mobileBoardToolsOpen}>
+              <div className="analysis-navigation" role="group" aria-label={lang === "uz" ? "Doska boshqaruvi" : "Board controls"}>
                 <button
                   type="button"
-                  onClick={() => setEngineEnabled((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 h-10 md:h-8 px-1.5 sm:px-2.5 rounded-md border text-[11px] sm:text-xs font-medium whitespace-nowrap min-w-0 cursor-pointer ${
-                    engineEnabled
-                      ? "border-[#10B981]/35 bg-[#10B981]/12 text-[#34D399]"
-                      : "border-[#252E3E] bg-[#151B25] text-[#CBD5E1]"
-                  }`}
+                  onClick={() => game.goToPly(0)}
+                  disabled={!game.inVariation && game.currentPly === 0}
+                  className="analysis-button analysis-tool-extra"
+                  aria-label={t.firstMove}
                 >
-                  {engineEnabled ? <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" /> : <Play className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />}
-                  <span className="truncate">{engineEnabled ? t.engineRunning : t.enginePaused}</span>
+                  <ChevronFirst className="w-4 h-4" />
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => setFlipped((v) => !v)}
-                  className="hidden md:flex h-8 w-8 items-center justify-center rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] cursor-pointer"
+                  onClick={game.stepBack}
+                  disabled={!game.inVariation && game.currentPly === 0}
+                  className="analysis-button"
+                  aria-label={t.prevMove}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={game.stepForward}
+                  disabled={!game.inVariation && game.currentPly >= game.moves.length}
+                  className="analysis-button"
+                  aria-label={t.nextMove}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => game.goToPly(game.moves.length)}
+                  disabled={!game.inVariation && game.currentPly >= game.moves.length}
+                  className="analysis-button analysis-tool-extra"
+                  aria-label={t.lastMove}
+                >
+                  <ChevronLast className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFlippedOverride(!flipped)}
+                  className="analysis-button analysis-tool-extra"
                   title={t.flipBoard}
                   aria-label={t.flipBoard}
                 >
                   <FlipVertical2 className="w-4 h-4" />
                 </button>
-
                 <button
                   type="button"
                   onClick={handleClearBoard}
-                  className={`hidden md:flex h-8 px-2 items-center justify-center gap-1 rounded-md border cursor-pointer transition-colors ${
-                    confirmClear
-                      ? "border-[#EF4444] bg-[#EF4444]/20 text-[#FCA5A5] text-xs font-medium"
-                      : "border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#94A3B8]"
-                  }`}
-                  title={t.resetBoard}
-                  aria-label={t.resetBoard}
+                  className="analysis-button analysis-tool-extra"
+                  data-confirming={confirmClear}
+                  title={confirmClear ? (lang === "uz" ? "Tozalashni tasdiqlash" : "Confirm clear") : t.resetBoard}
+                  aria-label={confirmClear ? (lang === "uz" ? "Tozalashni tasdiqlash" : "Confirm clear") : t.resetBoard}
                 >
                   <Trash2 className="w-4 h-4" />
-                  {confirmClear && <span>{lang === "uz" ? "O'chirish?" : "Clear?"}</span>}
                 </button>
               </div>
 
-              <div className="contents md:flex md:items-center md:gap-1.5">
+              <div className="analysis-actions">
                 <button
                   type="button"
                   onClick={() => handleCopy("fen")}
-                  className={`inline-flex items-center justify-center gap-1 h-10 md:h-8 px-2 sm:px-2.5 rounded-md border text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer ${
-                    copiedKey === "fen"
-                      ? "border-[#10B981]/50 bg-[#10B981]/15 text-[#34D399]"
-                      : "border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9]"
-                  }`}
+                  className="analysis-button analysis-tool-extra" data-copied={copiedKey === "fen"}
+                  aria-label={lang === "uz" ? "Holatni nusxalash" : "Copy position"}
                   title={copiedKey === "fen" ? t.copied : lang === "uz" ? "Holatni nusxalash" : "Copy position"}
                 >
                   {copiedKey === "fen" ? (
@@ -1462,11 +1376,8 @@ export function MiraChessWorkbench({
                 <button
                   type="button"
                   onClick={() => handleCopy("pgn")}
-                  className={`inline-flex items-center justify-center gap-1 h-10 md:h-8 px-2 sm:px-2.5 rounded-md border text-[11px] sm:text-xs font-medium whitespace-nowrap cursor-pointer ${
-                    copiedKey === "pgn"
-                      ? "border-[#10B981]/50 bg-[#10B981]/15 text-[#34D399]"
-                      : "border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9]"
-                  }`}
+                  className="analysis-button analysis-tool-extra" data-copied={copiedKey === "pgn"}
+                  aria-label={lang === "uz" ? "O‘yinni nusxalash" : "Copy game"}
                   title={copiedKey === "pgn" ? t.copied : lang === "uz" ? "O'yinni nusxalash" : "Copy game"}
                 >
                   {copiedKey === "pgn" ? (
@@ -1487,7 +1398,7 @@ export function MiraChessWorkbench({
                         game.goToPly(0);
                       }
                     }}
-                    className="inline-flex items-center justify-center gap-1 h-10 md:h-8 px-2 sm:px-3 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-[11px] sm:text-xs font-semibold whitespace-nowrap min-w-0 cursor-pointer"
+                    className="analysis-button analysis-primary"
                   >
                     <span className="truncate">
                       {!game.inVariation && game.currentPly < game.moves.length
@@ -1505,20 +1416,26 @@ export function MiraChessWorkbench({
                     type="button"
                     disabled={game.moves.length === 0 || reviewLoading}
                     onClick={() => void handleFullReview()}
-                    className="inline-flex items-center justify-center gap-1 sm:gap-1.5 h-10 md:h-8 px-1.5 sm:px-3 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#052E16] text-[11px] sm:text-xs font-semibold whitespace-nowrap min-w-0 cursor-pointer"
+                    className="analysis-button analysis-primary"
                   >
                     <BarChart3 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
                     <span className="truncate">{reviewLoading ? t.reviewing : t.reviewGameBtn}</span>
                   </button>
                 )}
               </div>
+            <button
+              type="button"
+              className="analysis-button analysis-more-button"
+              aria-expanded={mobileBoardToolsOpen}
+              aria-label={lang === "uz" ? "Qo‘shimcha doska amallari" : "More board actions"}
+              onClick={() => setMobileBoardToolsOpen((open) => !open)}
+            >
+              <Ellipsis aria-hidden="true" />
+            </button>
             </div>
-          </div>
+          </section>
 
-          <aside
-            ref={asideRef}
-            className="flex-1 min-h-0 overflow-y-auto md:overflow-visible overscroll-contain space-y-2.5 min-w-0 pb-2 md:pb-0"
-          >
+          <aside className="analysis-sidebar">
             {stream.error && (
               <div
                 role="alert"
@@ -1596,6 +1513,22 @@ export function MiraChessWorkbench({
               </div>
             )}
 
+            {!validatedReview && (
+              <EngineLinesPanel
+                frame={stream.frame}
+                analyzing={stream.analyzing}
+                connected={stream.connected}
+                latencyMs={stream.latencyMs}
+                enabled={engineEnabled}
+                onToggle={() => updatePreferences({ engineEnabled: !engineEnabled })}
+                engineName={health?.engine.name || "Stockfish 19"}
+                lang={lang}
+                onPlaySequence={(uciSeq) => {
+                  game.playUciSequence(uciSeq);
+                }}
+              />
+            )}
+
             <MoveExplanationCard
               frame={stream.frame}
               reviewedPly={activeReviewedPly}
@@ -1628,18 +1561,6 @@ export function MiraChessWorkbench({
               onSaveComment={(text) => game.setMoveComment(text)}
             />
 
-            {!validatedReview && (
-              <EngineLinesPanel
-                frame={stream.frame}
-                analyzing={stream.analyzing}
-                engineName={health?.engine.name || "Stockfish 19"}
-                lang={lang}
-                onPlaySequence={(uciSeq) => {
-                  game.playUciSequence(uciSeq);
-                }}
-              />
-            )}
-
             {validatedReview && (
               <EvalGraph
                 plies={validatedReview.plies}
@@ -1649,16 +1570,12 @@ export function MiraChessWorkbench({
               />
             )}
 
-            <section className="rounded-lg border border-[#232B38] bg-[#12161E] overflow-hidden">
-              <div className="grid grid-cols-2 border-b border-[#1E2532] bg-[#151A24] text-xs">
+            <section className="analysis-panel">
+              <div className="analysis-tabs" role="group" aria-label={lang === "uz" ? "Partiya tafsilotlari" : "Game details"}>
                 <button
                   type="button"
                   onClick={() => setRightTab("moves")}
-                  className={`min-h-[40px] sm:min-h-[36px] font-medium cursor-pointer ${
-                    rightTab === "moves"
-                      ? "text-[#F8FAFC] border-b-2 border-[#10B981] bg-[#12161E]"
-                      : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                  }`}
+                  aria-pressed={rightTab === "moves"}
                 >
                   {t.movesTab} ({game.moves.length})
                 </button>
@@ -1666,11 +1583,7 @@ export function MiraChessWorkbench({
                   type="button"
                   disabled={!validatedReview}
                   onClick={() => setRightTab("review")}
-                  className={`min-h-[40px] sm:min-h-[36px] font-medium disabled:opacity-40 cursor-pointer ${
-                    rightTab === "review"
-                      ? "text-[#F8FAFC] border-b-2 border-[#10B981] bg-[#12161E]"
-                      : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                  }`}
+                  aria-pressed={rightTab === "review"}
                 >
                   {t.reviewTab}
                 </button>
@@ -1692,8 +1605,6 @@ export function MiraChessWorkbench({
                   reviewedPlies={validatedReview?.plies}
                   lang={lang}
                   onSelectPly={game.goToPly}
-                  onStepBack={game.stepBack}
-                  onStepForward={game.stepForward}
                 />
               )}
             </section>
@@ -1702,6 +1613,10 @@ export function MiraChessWorkbench({
               <EngineLinesPanel
                 frame={stream.frame}
                 analyzing={stream.analyzing}
+                connected={stream.connected}
+                latencyMs={stream.latencyMs}
+                enabled={engineEnabled}
+                onToggle={() => updatePreferences({ engineEnabled: !engineEnabled })}
                 engineName={health?.engine.name || "Stockfish 19"}
                 lang={lang}
                 onPlaySequence={(uciSeq) => {
@@ -1711,6 +1626,7 @@ export function MiraChessWorkbench({
             )}
           </aside>
         </div>
+        </div>
       </main>
       )}
         </div>
@@ -1719,7 +1635,7 @@ export function MiraChessWorkbench({
       {showOnboarding && (
         <OnboardingView
           lang={lang}
-          onToggleLang={() => setLang((prev) => (prev === "uz" ? "en" : "uz"))}
+          onToggleLang={toggleLanguage}
           onContinue={() => {
             setShowOnboarding(false);
             try {
@@ -1751,6 +1667,7 @@ export function MiraChessWorkbench({
         lang={lang}
         user={sync.user}
         onClose={() => setAccountOpen(false)}
+        ready={sync.authReady}
         onRegister={sync.handleRegister}
         onLogin={async (u, p) => {
           const resp = await sync.handleLogin(u, p);

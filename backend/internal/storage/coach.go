@@ -9,12 +9,12 @@ import (
 )
 
 type PhaseDNA struct {
-	Phase       string  `json:"phase"`
-	Moves       int     `json:"moves"`
-	Accuracy    float64 `json:"accuracy"`
-	Blunders    int     `json:"blunders"`
-	Mistakes    int     `json:"mistakes"`
-	Inaccuracy  int     `json:"inaccuracy"`
+	Phase      string  `json:"phase"`
+	Moves      int     `json:"moves"`
+	Accuracy   float64 `json:"accuracy"`
+	Blunders   int     `json:"blunders"`
+	Mistakes   int     `json:"mistakes"`
+	Inaccuracy int     `json:"inaccuracy"`
 }
 
 type OpeningDNA struct {
@@ -55,21 +55,21 @@ type PersonalPuzzle struct {
 }
 
 type CoachDNAReport struct {
-	GamesAnalyzed  int              `json:"gamesAnalyzed"`
-	TotalMoves     int              `json:"totalMoves"`
-	AvgAccuracy    float64          `json:"avgAccuracy"`
-	TotalBrilliants int             `json:"totalBrilliants"`
-	TotalBest      int              `json:"totalBest"`
-	TotalMistakes  int              `json:"totalMistakes"`
-	TotalBlunders  int              `json:"totalBlunders"`
-	WeakestPhase   string           `json:"weakestPhase"`
-	StrongestPhase string           `json:"strongestPhase"`
-	InsightUZ      string           `json:"insightUz"`
-	InsightEN      string           `json:"insightEn"`
-	Phases         []PhaseDNA       `json:"phases"`
-	Openings       []OpeningDNA     `json:"openings"`
-	Trend          []AccuracyPoint  `json:"trend"`
-	Puzzles        []PersonalPuzzle `json:"puzzles"`
+	GamesAnalyzed   int              `json:"gamesAnalyzed"`
+	TotalMoves      int              `json:"totalMoves"`
+	AvgAccuracy     float64          `json:"avgAccuracy"`
+	TotalBrilliants int              `json:"totalBrilliants"`
+	TotalBest       int              `json:"totalBest"`
+	TotalMistakes   int              `json:"totalMistakes"`
+	TotalBlunders   int              `json:"totalBlunders"`
+	WeakestPhase    string           `json:"weakestPhase"`
+	StrongestPhase  string           `json:"strongestPhase"`
+	InsightUZ       string           `json:"insightUz"`
+	InsightEN       string           `json:"insightEn"`
+	Phases          []PhaseDNA       `json:"phases"`
+	Openings        []OpeningDNA     `json:"openings"`
+	Trend           []AccuracyPoint  `json:"trend"`
+	Puzzles         []PersonalPuzzle `json:"puzzles"`
 }
 
 type storedReviewBlob struct {
@@ -111,7 +111,7 @@ func (s *Store) GetUserCoachDNA(ctx context.Context, ownerID string) (*CoachDNAR
 	rows, err := s.readDB.QueryContext(ctx, s.rebind(`
 		SELECT g.id, g.title, g.eco_code, g.opening_name, g.created_at, a.review_json
 		FROM game_analyses a
-		INNER JOIN saved_games g ON g.id = a.game_id
+		INNER JOIN games g ON g.id = a.game_id
 		WHERE g.owner_id = ? AND g.deleted_at IS NULL AND a.review_json IS NOT NULL
 		ORDER BY a.created_at DESC
 		LIMIT 60
@@ -261,6 +261,10 @@ func (s *Store) GetUserCoachDNA(ctx context.Context, ownerID string) (*CoachDNAR
 			oa.accSum += avgGameAcc
 			oa.blunders += gameBlunders
 		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	if report.GamesAnalyzed > 0 {

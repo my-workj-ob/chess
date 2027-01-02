@@ -5,22 +5,18 @@ import { Chess, type Square } from "chess.js";
 import {
   ArrowRight,
   Award,
-  Brain,
   CheckCircle2,
   Download,
   Eye,
-  Flame,
-  Globe,
   Lightbulb,
   Loader2,
   RotateCcw,
-  Sparkles,
   Square as StopIcon,
   Target,
   TrendingUp,
 } from "lucide-react";
 import { fetchExternalGamesPage, requestFullReview } from "@/lib/api";
-import { playChessSound } from "@/lib/chessSounds";
+import { CustomSelect } from "./CustomSelect";
 import {
   fetchCoachDNA,
   type CoachDNAReport,
@@ -38,10 +34,11 @@ import {
   importPGNToTree,
 } from "@/lib/moveTree";
 import type { Language } from "@/lib/types";
+import type { Preferences } from "@/lib/preferences";
 import { BoardViewport, type BoardArrow } from "./BoardViewport";
-import { MoveBadgeIcon } from "./MoveBadgeIcon";
 
 interface CoachDNAViewProps {
+  preferences: Preferences;
   lang: Language;
   userId?: string;
   isGuest?: boolean;
@@ -50,7 +47,7 @@ interface CoachDNAViewProps {
   onGoAnalyze: () => void;
 }
 
-type CoachTab = "dna" | "trainer";
+type CoachTab = "dna" | "trainer" | "import";
 type PuzzleState = "solving" | "wrong" | "solved" | "revealed";
 
 const SOLVED_STORAGE_KEY = "mirachess_solved_puzzles_v1";
@@ -91,7 +88,7 @@ function phaseName(phase: string, lang: Language): string {
 }
 
 function buildLocalCoachDNAReport(
-  items: Array<{ gameId: string; title: string; review: import("@/lib/types").ReviewResponse }>
+  items: Array<{ gameId: string; title: string; side?: "w" | "b"; review: import("@/lib/types").ReviewResponse }>
 ): CoachDNAReport {
   const phaseMap: Record<
     string,
@@ -117,11 +114,13 @@ function buildLocalCoachDNAReport(
 
   items.forEach((item, idx) => {
     const rev = item.review;
-    const avgGameAcc = Math.round(((rev.white.accuracy + rev.black.accuracy) / 2) * 10) / 10;
+    const accuracy = item.side === "w" ? rev.white.accuracy : item.side === "b" ? rev.black.accuracy : (rev.white.accuracy + rev.black.accuracy) / 2;
+    const avgGameAcc = Math.round(accuracy * 10) / 10;
     gameAccSum += avgGameAcc;
     let gameBlunders = 0;
 
     for (const p of rev.plies) {
+      if (item.side && item.side !== p.side) continue;
       totalMoves++;
       const ph = p.phase === "opening" || p.phase === "endgame" ? p.phase : "middlegame";
       const pa = phaseMap[ph];
@@ -263,7 +262,16 @@ function buildLocalCoachDNAReport(
   };
 }
 
+function tryPuzzleMove(chess: Chess, from: Square, to: Square, promotion?: "q" | "r" | "b" | "n") {
+  try {
+    return chess.move({ from, to, promotion });
+  } catch {
+    return null;
+  }
+}
+
 export function CoachDNAView({
+  preferences,
   lang,
   userId,
   isGuest,
@@ -272,33 +280,43 @@ export function CoachDNAView({
   onGoAnalyze,
 }: CoachDNAViewProps) {
   const [tab, setTab] = useState<CoachTab>("dna");
+  const scrollRef = useRef<HTMLElement>(null);
+  useEffect(() => { scrollRef.current?.scrollTo(0, 0); }, [tab]);
   const [loading, setLoading] = useState(true);
   const [report, setReport] = useState<CoachDNAReport | null>(null);
   const [solvedIds, setSolvedIds] = useState<Set<string>>(() => new Set());
   const [activeIdx, setActiveIdx] = useState(0);
   const [puzzleState, setPuzzleState] = useState<PuzzleState>("solving");
   const [showHint, setShowHint] = useState(false);
-  const [streak, setStreak] = useState(0);
   const [boardFen, setBoardFen] = useState("");
   const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | undefined>(undefined);
 
   const [batchSource, setBatchSource] = useState<"chesscom" | "lichess">("chesscom");
   const [batchUsername, setBatchUsername] = useState("");
-  const [batchCount, setBatchCount] = useState<number>(10);
+  const [batchCount, setBatchCount] = useState(5);
   const [batchRunning, setBatchRunning] = useState(false);
   const [batchDone, setBatchDone] = useState(0);
   const [batchTotal, setBatchTotal] = useState(0);
   const [batchCurrentLabel, setBatchCurrentLabel] = useState("");
   const [batchError, setBatchError] = useState<string | null>(null);
-  const batchAbortRef = useRef(false);
+  const batchAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => {
+    batchAbortRef.current?.abort();
+    batchAbortRef.current = null;
+  }, []);
+  const [batchMessage, setBatchMessage] = useState("");
+  const [reportError, setReportError] = useState(false);
+  const puzzleResetTimer = useRef<number | null>(null);
 
   const loadReport = useCallback(async (silent = false) => {
-    if (!silent) {
-      setLoading(true);
-    }
+    if (!silent) setLoading(true);
+    setReportError(false);
     try {
       const data = await fetchCoachDNA();
+      if (!data) throw new Error("Report unavailable");
       setReport(data);
+    } catch {
+      setReportError(true);
     } finally {
       if (!silent) {
         setLoading(false);
@@ -308,14 +326,17 @@ export function CoachDNAView({
 
   const handleBatchAnalyze = useCallback(async () => {
     const cleanUser = batchUsername.trim();
-    if (!cleanUser || batchRunning) {
+    if (!cleanUser || batchAbortRef.current) {
       return;
     }
     if (isGuest && batchCount > 5 && onRequireAuth) {
       onRequireAuth("dna_batch");
       return;
     }
-    batchAbortRef.current = false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    batchAbortRef.current = controller;
+    setBatchMessage("");
     setBatchRunning(true);
     setBatchError(null);
     setBatchDone(0);
@@ -329,11 +350,12 @@ export function CoachDNAView({
     const collectedReviews: Array<{
       gameId: string;
       title: string;
+      side?: "w" | "b";
       review: import("@/lib/types").ReviewResponse;
     }> = [];
 
     try {
-      const page = await fetchExternalGamesPage(batchSource, cleanUser, batchCount, "");
+      const page = await fetchExternalGamesPage(batchSource, cleanUser, batchCount, "", signal);
       const games = page.games.filter((g) => g.pgn && g.pgn.trim().length > 10);
       if (games.length === 0) {
         setBatchError(
@@ -348,14 +370,15 @@ export function CoachDNAView({
       let completed = 0;
 
       for (const g of games) {
-        if (batchAbortRef.current) {
+        if (signal.aborted) {
           break;
         }
         const title = `${g.white || "White"} — ${g.black || "Black"}`;
         setBatchCurrentLabel(title);
 
         try {
-          const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 2 });
+          const rev = await requestFullReview({ pgn: g.pgn, depth: 12, multiPv: 2 }, signal);
+          if (signal.aborted) break;
           let targetGameId = `batch_${completed}_${Date.now()}`;
 
           try {
@@ -414,35 +437,40 @@ export function CoachDNAView({
             }
           } catch {}
 
-          collectedReviews.push({ gameId: targetGameId, title, review: rev });
-          setReport(buildLocalCoachDNAReport(collectedReviews));
+          const handle = cleanUser.toLowerCase();
+          const side = g.black?.toLowerCase() === handle ? "b" : g.white?.toLowerCase() === handle ? "w" : undefined;
+          collectedReviews.push({ gameId: targetGameId, title, side, review: rev });
+
         } catch {}
 
         completed++;
         setBatchDone(completed);
       }
 
-      if (collectedReviews.length === 0) {
+      if (!signal.aborted && collectedReviews.length === 0) {
         setBatchError(
           lang === "uz"
             ? "O'yinlarni tahlil qilib bo'lmadi. Birozdan keyin qayta urinib ko'ring."
             : "Could not analyze these games right now. Please try again shortly."
         );
       }
-    } catch (err) {
-      setBatchError(
-        err instanceof Error
-          ? err.message
-          : lang === "uz"
-            ? "O'yinlarni yuklab bo'lmadi."
-            : "Could not fetch games."
-      );
+    } catch {
+      if (!signal.aborted) setBatchError(lang === "uz" ? "Partiyalarni yuklab bo‘lmadi. Nomni tekshiring yoki qayta urinib ko‘ring." : "Could not fetch games. Check the username or try again.");
     } finally {
-      setBatchRunning(false);
-      setBatchCurrentLabel("");
-      const serverData = await fetchCoachDNA().catch(() => null);
-      if (serverData && serverData.gamesAnalyzed >= collectedReviews.length) {
-        setReport(serverData);
+      try {
+        if (batchAbortRef.current !== controller) return;
+        if (collectedReviews.length) {
+          setReport(buildLocalCoachDNAReport(collectedReviews));
+          setActiveIdx(0);
+          setTab("dna");
+        }
+        if (signal.aborted) setBatchMessage(lang === "uz" ? "Tahlil to‘xtatildi." : "Analysis stopped.");
+      } finally {
+        if (batchAbortRef.current === controller) {
+          batchAbortRef.current = null;
+          setBatchRunning(false);
+          setBatchCurrentLabel("");
+        }
       }
     }
   }, [batchUsername, batchSource, batchCount, batchRunning, isGuest, onRequireAuth, lang]);
@@ -469,7 +497,11 @@ export function CoachDNAView({
     setBoardFen(activePuzzle.beforeFen);
     setLastMove(undefined);
     setShowHint(false);
-    setPuzzleState(solvedIds.has(activePuzzle.id) ? "solved" : "solving");
+    setPuzzleState("solving");
+    return () => {
+      if (puzzleResetTimer.current !== null) window.clearTimeout(puzzleResetTimer.current);
+      puzzleResetTimer.current = null;
+    };
   }, [activePuzzle?.id, activePuzzle?.beforeFen]);
 
   const chessForBoard = useMemo(() => {
@@ -499,7 +531,7 @@ export function CoachDNAView({
 
   const handleTrainerMove = useCallback(
     (from: Square, to: Square, promotion?: "q" | "r" | "b" | "n"): boolean => {
-      if (!activePuzzle || puzzleState === "solved" || puzzleState === "revealed") {
+      if (!activePuzzle || puzzleState === "solved" || puzzleState === "revealed" || puzzleResetTimer.current !== null) {
         return false;
       }
       const c = new Chess();
@@ -508,19 +540,15 @@ export function CoachDNAView({
       } catch {
         return false;
       }
-      const mv = c.move({ from, to, promotion: promotion || "q" });
-      if (!mv) {
-        return false;
-      }
+      const mv = tryPuzzleMove(c, from, to, promotion);
+      if (!mv) return false;
       const uci = `${from}${to}${mv.promotion || ""}`;
       const expected = activePuzzle.bestMoveUci.toLowerCase();
       setBoardFen(c.fen());
       setLastMove({ from, to });
-      playChessSound(mv.captured ? "capture" : "move");
 
-      if (uci.toLowerCase() === expected || uci.slice(0, 4).toLowerCase() === expected.slice(0, 4)) {
+      if (uci.toLowerCase() === expected) {
         setPuzzleState("solved");
-        setStreak((s) => s + 1);
         setSolvedIds((prev) => {
           const next = new Set(prev);
           next.add(activePuzzle.id);
@@ -529,11 +557,11 @@ export function CoachDNAView({
         });
       } else {
         setPuzzleState("wrong");
-        setStreak(0);
-        window.setTimeout(() => {
+        puzzleResetTimer.current = window.setTimeout(() => {
+          puzzleResetTimer.current = null;
           setBoardFen(activePuzzle.beforeFen);
           setLastMove(undefined);
-        }, 550);
+        }, 500);
       }
       return true;
     },
@@ -544,6 +572,27 @@ export function CoachDNAView({
     () => puzzles.filter((p) => solvedIds.has(p.id)).length,
     [puzzles, solvedIds]
   );
+
+  const startTrainer = () => {
+    const next = puzzles.findIndex((puzzle) => !solvedIds.has(puzzle.id));
+    if (tab !== "trainer" && next !== -1) setActiveIdx(next);
+    setTab("trainer");
+  };
+
+  const resetPuzzle = () => {
+    if (!activePuzzle) return;
+    if (puzzleResetTimer.current !== null) window.clearTimeout(puzzleResetTimer.current);
+    puzzleResetTimer.current = null;
+    setBoardFen(activePuzzle.beforeFen);
+    setLastMove(undefined);
+    setShowHint(false);
+    setPuzzleState("solving");
+  };
+
+  const revealPuzzle = () => {
+    resetPuzzle();
+    setPuzzleState("revealed");
+  };
 
   const goToNextPuzzle = () => {
     if (puzzles.length === 0) {
@@ -557,288 +606,103 @@ export function CoachDNAView({
     setActiveIdx((activeIdx + 1) % puzzles.length);
   };
 
-  const batchScannerCard = (
-    <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 space-y-3">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <div className="text-xs font-semibold text-[#F8FAFC] flex items-center gap-1.5">
-            <Globe className="w-3.5 h-3.5 text-[#10B981]" />
-            <span>
-              {lang === "uz"
-                ? "Oxirgi 5–20 ta o'yiningizni avtomatik murabbiy tahlilidan o'tkazish"
-                : "Auto-analyze your last 5–20 games with Chess Coach"}
-            </span>
-          </div>
-          <p className="text-[11px] text-[#94A3B8] mt-0.5">
-            {lang === "uz"
-              ? "Chess.com yoki Lichess nikingizni kiriting — murabbiy oxirgi o'yinlaringizni ketma-ket tahlil qilib hisobot va shaxsiy mashqlaringizni tuzadi."
-              : "Enter your Chess.com or Lichess username — your coach analyzes your recent games in batch and builds your report & puzzles live."}
-          </p>
-        </div>
-      </div>
+  const uz = lang === "uz";
+  const tr = (a: string, b: string) => uz ? a : b;
+  const hasReport = Boolean(report?.gamesAnalyzed);
+  const needsAccount = isGuest && batchCount > 5;
 
-      <div className="flex flex-col sm:flex-row gap-2">
-        <select
-          aria-label="Platform"
-          disabled={batchRunning}
-          value={batchSource}
-          onChange={(e) => setBatchSource(e.target.value as "chesscom" | "lichess")}
-          className="h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9]"
-        >
-          <option value="chesscom">Chess.com</option>
-          <option value="lichess">Lichess</option>
-        </select>
-
-        <input
-          type="text"
-          disabled={batchRunning}
-          value={batchUsername}
-          onChange={(e) => setBatchUsername(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              void handleBatchAnalyze();
-            }
-          }}
-          placeholder={lang === "uz" ? "Username kiriting (masalan: MagnusCarlsen)" : "Enter username"}
-          className="flex-1 h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-        />
-
-        <select
-          aria-label="Games count"
-          disabled={batchRunning}
-          value={batchCount}
-          onChange={(e) => setBatchCount(Number(e.target.value))}
-          className="h-10 rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 text-xs font-mono text-[#F1F5F9]"
-        >
-          <option value={5}>{lang === "uz" ? "5 ta o'yin" : "5 games"}</option>
-          <option value={10}>{lang === "uz" ? "10 ta o'yin" : "10 games"}</option>
-          <option value={20}>{lang === "uz" ? "20 ta o'yin" : "20 games"}</option>
-        </select>
-
-        {batchRunning ? (
-          <button
-            type="button"
-            onClick={() => {
-              batchAbortRef.current = true;
-            }}
-            className="h-10 px-4 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/15 hover:bg-[#EF4444]/25 text-[#FCA5A5] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <StopIcon className="w-3.5 h-3.5 fill-current" />
-            <span>{lang === "uz" ? "To'xtatish" : "Stop"}</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            disabled={!batchUsername.trim()}
-            onClick={() => void handleBatchAnalyze()}
-            className="h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>{lang === "uz" ? "Tahlilni boshlash" : "Start Coaching"}</span>
-          </button>
-        )}
-      </div>
-
-      {batchRunning && (
-        <div className="space-y-1.5 pt-1">
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <span className="text-[#CBD5E1] inline-flex items-center gap-1.5 truncate">
-              <Loader2 className="w-3.5 h-3.5 text-[#10B981] animate-spin shrink-0" />
-              <span className="truncate">{batchCurrentLabel}</span>
-            </span>
-            <span className="font-mono text-[#34D399] shrink-0">
-              {batchTotal > 0 ? `${batchDone} / ${batchTotal}` : "..."}
-            </span>
-          </div>
-          <div className="h-1.5 rounded-full bg-[#1C2330] overflow-hidden">
-            <div
-              className="h-full bg-[#10B981] transition-all duration-300"
-              style={{
-                width: `${batchTotal > 0 ? Math.max(6, Math.round((batchDone / batchTotal) * 100)) : 10}%`,
-              }}
+  const importCard = (
+    <section className="coach-panel coach-import" aria-labelledby="coach-import-title">
+      <h2 id="coach-import-title">{tr("Partiyalarni tahlil qilish", "Analyze recent games")}</h2>
+      <form className="coach-form" onSubmit={(event) => { event.preventDefault(); void handleBatchAnalyze(); }}>
+        <fieldset className="coach-platform">
+          <legend>{tr("Platforma", "Platform")}</legend>
+          {(["chesscom", "lichess"] as const).map((source) => (
+            <label key={source}>
+              <input type="radio" name="coach-platform" value={source} checked={batchSource === source}
+                disabled={batchRunning} onChange={() => setBatchSource(source)} />
+              <span>{source === "chesscom" ? "Chess.com" : "Lichess"}</span>
+            </label>
+          ))}
+        </fieldset>
+        <div className="coach-fields">
+          <label>{tr("Foydalanuvchi nomi", "Username")}
+            <input className="play-input" value={batchUsername} onChange={(event) => setBatchUsername(event.target.value)}
+              disabled={batchRunning} required maxLength={64} autoCapitalize="none" autoComplete="off" spellCheck={false} />
+          </label>
+          <div className="coach-field">
+            <span className="coach-field-label">{tr("Partiyalar soni", "Games")}</span>
+            <CustomSelect<number>
+              ariaLabel={tr("Partiyalar soni", "Games")}
+              value={batchCount}
+              onChange={(next) => setBatchCount(next)}
+              disabled={batchRunning}
+              align="right"
+              options={[5, 10, 20].map((count) => ({ value: count, label: String(count) }))}
             />
           </div>
         </div>
-      )}
+        {needsAccount && <p className="coach-muted">{tr("Mehmon sifatida 5 tagacha partiyani tahlil qilishingiz mumkin.", "Guests can analyze up to 5 games.")}</p>}
+        {batchRunning
+          ? <button type="button" className="analysis-button" onClick={() => batchAbortRef.current?.abort()}>
+              <StopIcon aria-hidden="true" />{tr("To‘xtatish", "Stop")}
+            </button>
+          : <button type="submit" className="play-action">
+              {needsAccount ? tr("Hisobga kirib tahlil qilish", "Sign in to analyze") : tr("Tahlilni boshlash", "Start analysis")}
+              <ArrowRight aria-hidden="true" />
+            </button>}
+      </form>
 
-      {batchError && (
-        <div className="px-3 py-2 rounded-lg border border-[#EF4444]/35 bg-[#EF4444]/10 text-xs text-[#FCA5A5]">
-          {batchError}
-        </div>
-      )}
-    </div>
+      {batchRunning && <div className="coach-progress" role="status">
+        <span><Loader2 aria-hidden="true" className="animate-spin" />{batchCurrentLabel}</span>
+        {batchTotal > 0 && <progress value={batchDone} max={batchTotal} aria-label={tr("Tahlil jarayoni", "Analysis progress")} />}
+      </div>}
+      {batchError && <p className="play-error" role="alert">{batchError}</p>}
+    </section>
   );
 
-  if (loading) {
-    return (
-      <div className="flex-1 min-h-0 flex items-center justify-center p-6">
-        <div className="flex items-center gap-2.5 text-xs text-[#94A3B8]">
-          <Loader2 className="w-4 h-4 text-[#10B981] animate-spin" />
-          <span>{lang === "uz" ? "Shaxmat murabbiyi hisoboti tayyorlanmoqda..." : "Building your Chess Coach report..."}</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!report || report.gamesAnalyzed === 0) {
-    return (
-      <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full max-w-[920px] px-2.5 md:px-0 py-3 sm:py-4">
-          <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-5 sm:p-6 space-y-5">
-            <div className="flex items-start gap-3.5">
-              <div className="w-11 h-11 rounded-lg bg-[#10B981]/14 border border-[#10B981]/30 flex items-center justify-center shrink-0">
-                <Brain className="w-5 h-5 text-[#10B981]" />
-              </div>
-              <div className="space-y-1.5">
-                <h1 className="text-lg sm:text-xl font-semibold text-[#F8FAFC]">
-                  {lang === "uz" ? "Shaxmat Murabbiyi & Xatolar Mashqi" : "Personal Chess Coach & Blunder Trainer"}
-                </h1>
-                <p className="text-xs sm:text-sm text-[#94A3B8] leading-relaxed max-w-xl">
-                  {lang === "uz"
-                    ? "MiraChess sizning real o'yinlaringizni tahlil qilib qaysi bosqichda eng ko'p xato qilayotganingizni aniqlaydi va aynan o'z xatolaringizdan shaxsiy mashqlar yaratadi."
-                    : "MiraChess analyzes your real games to pinpoint where you lose points and turns your own blunders into personalized interactive puzzles."}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-lg border border-[#1E2532] bg-[#0F131A] p-3.5 space-y-1">
-                <div className="text-xs font-semibold text-[#F1F5F9]">
-                  {lang === "uz" ? "1. O'yinlarni yuklang" : "1. Import games"}
-                </div>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {lang === "uz"
-                    ? "Chess.com, Lichess yoki MiraChess jonli o'yinlaringizni tahlil qiling."
-                    : "Analyze games from Chess.com, Lichess, or live MiraChess matches."}
-                </p>
-              </div>
-              <div className="rounded-lg border border-[#1E2532] bg-[#0F131A] p-3.5 space-y-1">
-                <div className="text-xs font-semibold text-[#F1F5F9]">
-                  {lang === "uz" ? "2. Zaiflik radari" : "2. Weakness radar"}
-                </div>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {lang === "uz"
-                    ? "Debyut, o'rta o'yin va endshpildagi haqiqiy aniqlik foizingizni ko'ring."
-                    : "See your real accuracy across opening, middlegame, and endgame."}
-                </p>
-              </div>
-              <div className="rounded-lg border border-[#1E2532] bg-[#0F131A] p-3.5 space-y-1">
-                <div className="text-xs font-semibold text-[#F1F5F9]">
-                  {lang === "uz" ? "3. Xatoni qayta yeching" : "3. Replay your blunders"}
-                </div>
-                <p className="text-[11px] text-[#94A3B8]">
-                  {lang === "uz"
-                    ? "Tasodifiy jumboqlar emas — aynan o'z xatolaringizni qayta o'ynab mustahkamlang."
-                    : "Skip random puzzles — train directly on the critical mistakes you actually made."}
-                </p>
-              </div>
-            </div>
-
-            {batchScannerCard}
-
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={onGoImport}
-                className="h-9 px-3.5 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#E2E8F0] text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Download className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>{lang === "uz" ? "PGN / FEN yuklash" : "Import PGN / FEN"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onGoAnalyze}
-                className="h-9 px-3.5 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#E2E8F0] text-xs font-medium inline-flex items-center gap-2 cursor-pointer transition-colors"
-              >
-                <Target className="w-3.5 h-3.5 text-[#10B981]" />
-                <span>{lang === "uz" ? "Tahlil doskasini ochish" : "Open analysis board"}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full max-w-[1160px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Brain className="w-5 h-5 text-[#10B981]" />
-              <h1 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">
-                {lang === "uz" ? "Shaxsiy Shaxmat Murabbiyi" : "Personal Chess Coach"}
-              </h1>
-            </div>
-            <p className="text-xs text-[#94A3B8]">
-              {lang === "uz"
-                ? `${report.gamesAnalyzed} ta tahlil qilingan o'yin va ${report.totalMoves} ta yurish asosida`
-                : `Computed from ${report.gamesAnalyzed} analyzed games and ${report.totalMoves} moves`}
-            </p>
-          </div>
+    <main ref={scrollRef} className="analysis-scroll">
+      <div className="coach-workspace" data-training={tab === "trainer"}>
+        <header className="coach-banner">
+          <h1>{tr("Shaxmat murabbiyi", "Chess coach")}</h1>
+          <p>{tr("O‘z partiyalaringizni tahlil qiling va muhim xatolardan mashq qiling.", "Analyze your own games and practice the positions that mattered.")}</p>
+        </header>
 
-          <div className="inline-flex items-center p-0.5 rounded-lg border border-[#232B38] bg-[#0F131A] self-start">
-            <button
-              type="button"
-              onClick={() => setTab("dna")}
-              className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                tab === "dna"
-                  ? "bg-[#10B981]/18 text-[#34D399]"
-                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
-              }`}
-            >
-              {lang === "uz" ? "Umumiy hisobot" : "Coach Report"}
+        {(hasReport || tab === "trainer") && (
+          <nav className="coach-tabs" aria-label={tr("Murabbiy bo‘limlari", "Coach sections")}>
+            <button type="button" aria-pressed={tab === "dna"} disabled={batchRunning} onClick={() => setTab("dna")}>{tr("Hisobot", "Report")}</button>
+            <button type="button" aria-pressed={tab === "trainer"} disabled={batchRunning} onClick={startTrainer}>
+              {tr("Mashqlar", "Practice")} {puzzles.length > 0 && <span>{solvedCount}/{puzzles.length}</span>}
             </button>
-            <button
-              type="button"
-              onClick={() => setTab("trainer")}
-              className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                tab === "trainer"
-                  ? "bg-[#10B981]/18 text-[#34D399]"
-                  : "text-[#94A3B8] hover:text-[#F1F5F9]"
-              }`}
-            >
-              <span>{lang === "uz" ? "Xatolarni mashq qilish" : "Blunder Trainer"}</span>
-              <span className="px-1.5 py-0.5 rounded bg-[#1E2736] font-mono text-[10px] text-[#E2E8F0]">
-                {solvedCount}/{puzzles.length}
-              </span>
-            </button>
+            <button type="button" aria-pressed={tab === "import"} onClick={() => setTab("import")}>{tr("Yangi tahlil", "New analysis")}</button>
+          </nav>
+        )}
+
+        {reportError && <div className="coach-panel coach-inline-alert">
+          <p role="alert">{tr("Hisobotni yuklab bo‘lmadi.", "Could not load your report.")}</p>
+          <button type="button" className="analysis-button" onClick={() => void loadReport()}>{tr("Qayta urinish", "Retry")}</button>
+        </div>}
+        {batchMessage && !batchRunning && <p className="coach-muted" role="status">{batchMessage}</p>}
+        {loading && <p className="coach-progress" role="status"><Loader2 aria-hidden="true" className="animate-spin" />{tr("Hisobot yuklanmoqda…", "Loading your report…")}</p>}
+
+        {(tab === "import" || (!hasReport && tab !== "trainer")) ? (
+          <div className="coach-entry">
+            {importCard}
+            <section className="coach-panel coach-alternatives">
+              <h2>{tr("Bitta pozitsiyani o‘rganish", "Study one position")}</h2>
+              <button type="button" className="analysis-button" onClick={onGoImport}><Download aria-hidden="true" />{tr("PGN yoki FEN yuklash", "Import PGN or FEN")}</button>
+              <button type="button" className="analysis-button" onClick={onGoAnalyze}><Target aria-hidden="true" />{tr("Tahlil doskasini ochish", "Open analysis board")}</button>
+            </section>
           </div>
-        </div>
-
-        {tab === "dna" ? (
-          <div className="space-y-4">
-            {batchScannerCard}
-
-            <div className="rounded-xl border border-[#232B38] border-l-4 border-l-[#10B981] bg-[#12161E] p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#34D399]">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{lang === "uz" ? "Murabbiy tashxisi" : "Coach Diagnosis"}</span>
-                </div>
-                <p className="text-xs sm:text-sm text-[#E2E8F0] leading-relaxed max-w-2xl">
-                  {lang === "uz" ? report.insightUz : report.insightEn}
-                </p>
-              </div>
-              {puzzles.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTab("trainer")}
-                  className="h-10 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-                >
-                  <span>
-                    {lang === "uz"
-                      ? `Mashqlarni boshlash (${puzzles.length})`
-                      : `Start Training (${puzzles.length})`}
-                  </span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4">
+        ) : tab === "dna" && report && hasReport ? (
+          <div className="coach-report">
+            <section className="coach-panel coach-focus">
+              <div><h2>{tr("Mashq uchun tavsiya", "Training focus")}</h2><p>{uz ? report.insightUz : report.insightEn}</p></div>
+              {puzzles.length > 0 && <button type="button" className="play-action" onClick={startTrainer}>{tr("Mashqni boshlash", "Start practice")}<ArrowRight aria-hidden="true" /></button>}
+            </section>
+            <div className="coach-stats">
+              <div className="coach-panel">
                 <div className="text-[11px] text-[#94A3B8]">
                   {lang === "uz" ? "O'rtacha aniqlik" : "Average Accuracy"}
                 </div>
@@ -850,7 +714,7 @@ export function CoachDNAView({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4">
+              <div className="coach-panel">
                 <div className="text-[11px] text-[#94A3B8]">
                   {lang === "uz" ? "Tahlil qilingan o'yinlar" : "Analyzed Games"}
                 </div>
@@ -862,7 +726,7 @@ export function CoachDNAView({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4">
+              <div className="coach-panel">
                 <div className="text-[11px] text-[#94A3B8]">
                   {lang === "uz" ? "Shaxsiy mashqlar" : "Personal Puzzles"}
                 </div>
@@ -874,7 +738,7 @@ export function CoachDNAView({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4">
+              <div className="coach-panel">
                 <div className="text-[11px] text-[#94A3B8]">
                   {lang === "uz" ? "Eng zaif bosqich" : "Focus Area"}
                 </div>
@@ -889,7 +753,7 @@ export function CoachDNAView({
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 space-y-3.5">
+              <div className="coach-panel space-y-3.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-[#CBD5E1]">
                     {lang === "uz" ? "O'yin bosqichlari bo'yicha aniqlik" : "Accuracy by Game Phase"}
@@ -941,7 +805,7 @@ export function CoachDNAView({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 space-y-3.5">
+              <div className="coach-panel space-y-3.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-[#CBD5E1]">
                     {lang === "uz" ? "Aniqlik dinamikasi" : "Accuracy Trend"}
@@ -1009,7 +873,7 @@ export function CoachDNAView({
             </div>
 
             {report.openings.length > 0 && (
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] overflow-hidden">
+              <div className="coach-panel overflow-hidden">
                 <div className="px-4 py-3 border-b border-[#1E2532] flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-[#CBD5E1]">
                     {lang === "uz" ? "Debyutlar bo'yicha ko'rsatkichlar" : "Opening Performance"}
@@ -1045,216 +909,69 @@ export function CoachDNAView({
             )}
           </div>
         ) : activePuzzle ? (
-          <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,540px)_minmax(0,1fr)] gap-5 items-start">
-            <div className="w-full max-w-[540px] mx-auto">
-              <BoardViewport
-                fen={boardFen || activePuzzle.beforeFen}
-                chess={chessForBoard}
-                flipped={activePuzzle.side === "b"}
-                lastMove={lastMove}
-                arrows={trainerArrows}
-                showArrows={true}
-                onMove={handleTrainerMove}
-                interactive={puzzleState === "solving" || puzzleState === "wrong"}
-                lang={lang}
-              />
+          <section className="coach-training" aria-label={tr("Shaxsiy mashq", "Personal exercise")}>
+            <header className="coach-exercise-title">
+              <span>{tr("Mashq", "Exercise")} {activeIdx + 1}/{puzzles.length}</span>
+              <h2>{activePuzzle.side === "w" ? tr("Oqlar yuradi", "White to move") : tr("Qoralar yuradi", "Black to move")}</h2>
+            </header>
+            <div className="coach-board">
+              <BoardViewport preferences={preferences} fen={boardFen || activePuzzle.beforeFen}
+                chess={chessForBoard} flipped={activePuzzle.side === "b"} lastMove={lastMove}
+                arrows={trainerArrows} showArrows onMove={handleTrainerMove}
+                interactive={puzzleState === "solving" || (puzzleState === "wrong" && puzzleResetTimer.current === null)} lang={lang} />
             </div>
-
-            <div className="space-y-3.5">
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <MoveBadgeIcon
-                      category={activePuzzle.category === "blunder" ? "blunder" : "mistake"}
-                      size={22}
-                    />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-[#F8FAFC] truncate">
-                        {activePuzzle.gameTitle || (lang === "uz" ? "Shaxsiy partiya" : "Your Game")}
-                      </div>
-                      <div className="text-[11px] text-[#94A3B8]">
-                        {activePuzzle.moveNum}-{lang === "uz" ? "yurish" : "move"} •{" "}
-                        {phaseName(activePuzzle.phase, lang)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 text-xs font-mono text-[#F59E0B] shrink-0">
-                    <Flame className="w-3.5 h-3.5" />
-                    <span>{streak}</span>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-[#1E2532] bg-[#0F131A] p-3 text-xs text-[#CBD5E1] leading-relaxed">
-                  {lang === "uz" ? (
-                    <>
-                      Bu partiyada siz{" "}
-                      <span className="font-mono font-semibold text-[#F87171]">
-                        {activePuzzle.playedSan}
-                      </span>{" "}
-                      yurdingiz va{" "}
-                      <span className="font-mono font-semibold text-[#F59E0B]">
-                        -{activePuzzle.swingPct.toFixed(1)}%
-                      </span>{" "}
-                      ustunlikni boy berdingiz.{" "}
-                      <strong className="text-[#F8FAFC]">
-                        {activePuzzle.side === "w" ? "Oqlar" : "Qoralar"} uchun eng kuchli yurishni toping!
-                      </strong>
-                    </>
-                  ) : (
-                    <>
-                      In this game you played{" "}
-                      <span className="font-mono font-semibold text-[#F87171]">
-                        {activePuzzle.playedSan}
-                      </span>{" "}
-                      losing{" "}
-                      <span className="font-mono font-semibold text-[#F59E0B]">
-                        -{activePuzzle.swingPct.toFixed(1)}%
-                      </span>{" "}
-                      winning chance.{" "}
-                      <strong className="text-[#F8FAFC]">
-                        Find the strongest move for {activePuzzle.side === "w" ? "White" : "Black"}!
-                      </strong>
-                    </>
-                  )}
-                </div>
-
-                {puzzleState === "solved" && (
-                  <div className="rounded-lg border border-[#10B981]/40 bg-[#10B981]/12 p-3 space-y-1.5">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#34D399]">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>
-                        {lang === "uz"
-                          ? `Barakalla! ${activePuzzle.bestMoveSan} — eng kuchli yurish!`
-                          : `Well done! ${activePuzzle.bestMoveSan} is the best move!`}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#CBD5E1] leading-relaxed">
-                      {lang === "uz" ? activePuzzle.summaryUz : activePuzzle.summaryEn}
-                    </p>
-                    {activePuzzle.bestLineSan && activePuzzle.bestLineSan.length > 0 && (
-                      <div className="text-[11px] font-mono text-[#94A3B8]">
-                        {activePuzzle.bestLineSan.join(" ")}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {puzzleState === "wrong" && (
-                  <div className="rounded-lg border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-2.5 text-xs text-[#FCD34D]">
-                    {lang === "uz"
-                      ? "Bu eng kuchli yurish emas — yana urinib ko'ring yoki ishora oling."
-                      : "Not the strongest move — try again or use a hint."}
-                  </div>
-                )}
-
-                {puzzleState === "revealed" && (
-                  <div className="rounded-lg border border-[#38BDF8]/40 bg-[#38BDF8]/10 p-3 space-y-1">
-                    <div className="text-xs font-semibold text-[#7DD3FC]">
-                      {lang === "uz" ? "Eng kuchli yurish:" : "Best move:"}{" "}
-                      <span className="font-mono text-[#F8FAFC]">{activePuzzle.bestMoveSan}</span>
-                    </div>
-                    <p className="text-[11px] text-[#CBD5E1]">
-                      {lang === "uz" ? activePuzzle.summaryUz : activePuzzle.summaryEn}
-                    </p>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {puzzleState !== "solved" && puzzleState !== "revealed" ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setShowHint(true)}
-                        className="h-9 px-3 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs font-medium text-[#FCD34D] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Lightbulb className="w-3.5 h-3.5" />
-                        <span>{lang === "uz" ? "Ishora" : "Hint"}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPuzzleState("revealed")}
-                        className="h-9 px-3 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs font-medium text-[#CBD5E1] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>{lang === "uz" ? "Yechimni ko'rish" : "Show answer"}</span>
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={goToNextPuzzle}
-                        className="h-9 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <span>{lang === "uz" ? "Keyingi mashq" : "Next Puzzle"}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBoardFen(activePuzzle.beforeFen);
-                          setLastMove(undefined);
-                          setShowHint(false);
-                          setPuzzleState("solving");
-                        }}
-                        className="h-9 px-3 rounded-lg border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs font-medium text-[#CBD5E1] inline-flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        <span>{lang === "uz" ? "Qayta yechish" : "Retry"}</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+            <div className="coach-panel coach-exercise">
+              <div className="coach-exercise-actions">
+                {puzzleState === "solved" || puzzleState === "revealed" ? <>
+                  <button type="button" className="play-action" onClick={puzzles.length > 1 ? goToNextPuzzle : () => setTab("dna")}>
+                    {puzzles.length > 1 ? tr("Keyingi mashq", "Next exercise") : tr("Hisobotga qaytish", "Back to report")}<ArrowRight aria-hidden="true" />
+                  </button>
+                  <button type="button" className="analysis-button" onClick={resetPuzzle}>
+                    <RotateCcw aria-hidden="true" />{tr("Qayta yechish", "Retry")}
+                  </button>
+                </> : <>
+                  <button type="button" className="analysis-button" aria-pressed={showHint} onClick={() => setShowHint(!showHint)}>
+                    <Lightbulb aria-hidden="true" />{tr("Ishora", "Hint")}
+                  </button>
+                  <button type="button" className="analysis-button" onClick={revealPuzzle}>
+                    <Eye aria-hidden="true" />{tr("Yechimni ko‘rish", "Show solution")}
+                  </button>
+                </>}
               </div>
 
-              <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                  <span>{lang === "uz" ? "Mashqlar ro'yxati" : "Your Blunder Queue"}</span>
-                  <span className="font-mono text-[#E2E8F0]">
-                    {activeIdx + 1} / {puzzles.length}
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 sm:grid-cols-6 gap-1.5 max-h-[140px] overflow-y-auto">
-                  {puzzles.map((p, idx) => {
-                    const isSolved = solvedIds.has(p.id);
-                    const isCurrent = idx === activeIdx;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setActiveIdx(idx)}
-                        className={`h-8 rounded-md font-mono text-xs font-semibold border transition-colors cursor-pointer ${
-                          isCurrent
-                            ? "border-[#10B981] bg-[#10B981]/20 text-[#34D399]"
-                            : isSolved
-                              ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#34D399]"
-                              : "border-[#232B38] bg-[#151B25] text-[#94A3B8] hover:text-[#F1F5F9]"
-                        }`}
-                      >
-                        {idx + 1}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="coach-feedback" role="status" data-outcome={puzzleState}>
+                {puzzleState === "solved" || puzzleState === "revealed" ? <>
+                  <strong>{puzzleState === "solved" ? tr("To‘g‘ri yurish", "Correct move") : tr("Eng kuchli yurish", "Best move")} · {activePuzzle.bestMoveSan}</strong>
+                  <p>{uz ? activePuzzle.summaryUz : activePuzzle.summaryEn}</p>
+                  {activePuzzle.bestLineSan?.length ? <p className="font-mono">{activePuzzle.bestLineSan.join(" ")}</p> : null}
+                </> : <p>{puzzleState === "wrong" ? tr("Kuchliroq yurish bor. Yana urinib ko‘ring.", "There is a stronger move. Try again.")
+                  : tr("Eng kuchli yurishni doskada o‘ynang.", "Play the strongest move on the board.")}</p>}
               </div>
+
+              <details className="coach-disclosure">
+                <summary>{tr("Asl partiya va xato", "Original game and mistake")}</summary>
+                <p>{activePuzzle.gameTitle} · {activePuzzle.moveNum}. {activePuzzle.playedSan} · {phaseName(activePuzzle.phase, lang)}</p>
+              </details>
+              <details className="coach-disclosure">
+                <summary>{tr("Mashqlar ro‘yxati", "Exercise list")} · {solvedCount}/{puzzles.length}</summary>
+                <div className="coach-queue">
+                  {puzzles.map((puzzle, idx) => (
+                    <button key={puzzle.id} type="button" className="analysis-button" aria-current={idx === activeIdx ? "step" : undefined}
+                      aria-label={tr(`Mashq ${idx + 1}${solvedIds.has(puzzle.id) ? ", yechilgan" : ""}`, `Exercise ${idx + 1}${solvedIds.has(puzzle.id) ? ", solved" : ""}`)}
+                      onClick={() => setActiveIdx(idx)}>{idx + 1}{solvedIds.has(puzzle.id) && <CheckCircle2 aria-hidden="true" />}</button>
+                  ))}
+                </div>
+              </details>
             </div>
-          </div>
+          </section>
         ) : (
-          <div className="rounded-xl border border-[#232B38] bg-[#12161E] p-8 text-center space-y-2">
-            <CheckCircle2 className="w-8 h-8 text-[#10B981] mx-auto" />
-            <div className="text-sm font-semibold text-[#F8FAFC]">
-              {lang === "uz"
-                ? "Hozircha jiddiy xato mashqlari topilmadi!"
-                : "No major blunder puzzles found yet!"}
-            </div>
-            <p className="text-xs text-[#94A3B8]">
-              {lang === "uz"
-                ? "Yangi o'yinlaringizni tahlil qilganingiz sari bu yerda shaxsiy mashqlar paydo bo'ladi."
-                : "Analyze more games and your critical mistakes will appear here automatically."}
-            </p>
-          </div>
+          <section className="coach-panel">
+            <h2>{tr("Hozircha shaxsiy mashq yo‘q", "No personal exercises yet")}</h2>
+            <p className="coach-muted">{tr("Mashqlar tahlilda aniqlangan muhim xatolardan tuziladi.", "Exercises are built from significant mistakes in your analyzed games.")}</p>
+            <button type="button" className="play-action" onClick={() => setTab("import")}>{tr("Partiya qo‘shish", "Add games")}</button>
+          </section>
         )}
       </div>
-    </div>
+    </main>
   );
 }

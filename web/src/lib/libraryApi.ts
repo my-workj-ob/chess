@@ -1,3 +1,4 @@
+import type { Preferences } from "./preferences";
 import type { MoveTreeData } from "./moveTree";
 import type { ReviewResponse } from "./types";
 
@@ -239,6 +240,12 @@ export async function createGuestSession(displayName?: string): Promise<AuthSess
   return data;
 }
 
+export class AuthRequestError extends Error {
+  constructor(public readonly status: number) {
+    super("Account request failed");
+  }
+}
+
 export async function registerAccount(payload: {
   username: string;
   password: string;
@@ -252,11 +259,10 @@ export async function registerAccount(payload: {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.error || `Registration failed: ${res.status}`);
+    throw new AuthRequestError(res.status);
   }
-  if (body.token) {
-    setStoredSessionToken(body.token);
-  }
+  if (!body.user || !body.token) throw new Error("Invalid account response");
+  setStoredSessionToken(body.token);
   return body;
 }
 
@@ -272,20 +278,20 @@ export async function loginAccount(payload: {
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.error || `Login failed: ${res.status}`);
+    throw new AuthRequestError(res.status);
   }
-  if (body.token) {
-    setStoredSessionToken(body.token);
-  }
+  if (!body.user || !body.token) throw new Error("Invalid account response");
+  setStoredSessionToken(body.token);
   return body;
 }
 
 export async function logoutAccount(): Promise<void> {
-  await fetch(`${getApiBase()}/api/v1/auth/logout`, {
+  const res = await fetch(`${getApiBase()}/api/v1/auth/logout`, {
     method: "POST",
     headers: buildAuthHeaders(),
     credentials: "include",
-  }).catch(() => {});
+  });
+  if (!res.ok) throw new AuthRequestError(res.status);
   setStoredSessionToken("");
 }
 
@@ -295,7 +301,7 @@ export async function listLibraryGames(params: {
   sort?: string;
   limit?: number;
   cursor?: string;
-}): Promise<ListLibraryResponse> {
+}, signal?: AbortSignal): Promise<ListLibraryResponse> {
   const qs = new URLSearchParams();
   if (params.search) qs.set("search", params.search);
   if (params.filter) qs.set("filter", params.filter);
@@ -307,6 +313,7 @@ export async function listLibraryGames(params: {
     headers: buildAuthHeaders(),
     credentials: "include",
     cache: "no-store",
+    signal,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -315,11 +322,12 @@ export async function listLibraryGames(params: {
   return res.json();
 }
 
-export async function fetchLibraryGame(id: string): Promise<SavedGameRecord> {
+export async function fetchLibraryGame(id: string, signal?: AbortSignal): Promise<SavedGameRecord> {
   const res = await fetch(`${getApiBase()}/api/v1/library/games/${encodeURIComponent(id)}`, {
     headers: buildAuthHeaders(),
     credentials: "include",
     cache: "no-store",
+    signal,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -467,4 +475,30 @@ export async function requestPersistedReview(
     throw new Error(body.error || `Review failed: ${res.status}`);
   }
   return body;
+}
+
+export async function fetchPreferences(token: string, signal: AbortSignal): Promise<Partial<Preferences>> {
+  const res = await fetch(`${getApiBase()}/api/v1/preferences`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    credentials: "include",
+    cache: "no-store",
+    signal,
+  });
+  if (!res.ok) throw new Error("Could not load preferences");
+  return res.json();
+}
+
+export async function savePreferences(changes: Partial<Preferences>, token: string, signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${getApiBase()}/api/v1/preferences`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    credentials: "include",
+    body: JSON.stringify(changes),
+    keepalive: true,
+    signal,
+  });
+  if (!res.ok) throw new Error("Could not save preferences");
 }

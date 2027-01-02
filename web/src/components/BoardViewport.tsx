@@ -3,6 +3,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Chess, Color, PieceSymbol, Square } from "chess.js";
 import { playChessSound, type ChessSoundKind } from "@/lib/chessSounds";
+import { BOARD_THEMES, type Preferences } from "@/lib/preferences";
 import { DICTIONARY } from "@/lib/i18n";
 import type { Language, MoveCategory } from "@/lib/types";
 import { ChessPieceSVG } from "./ChessPieceSVG";
@@ -32,6 +33,8 @@ interface BoardViewportProps {
   showArrows: boolean;
   interactive?: boolean;
   allowedColor?: Color | null;
+  preferences?: Pick<Preferences, "theme" | "coordinates" | "legalMoves" | "animations">;
+  awaitMoveConfirmation?: boolean;
   maxWidthClass?: string;
   onMove: (from: Square, to: Square, promotion?: "q" | "r" | "b" | "n") => boolean;
 }
@@ -43,15 +46,13 @@ interface PieceInfo {
 
 interface DragState {
   pointerId: number;
-  pointerType: string;
   from: Square;
   piece: PieceInfo;
   startX: number;
   startY: number;
-  x: number;
-  y: number;
-  boardWidth: number;
-  boardHeight: number;
+  rect: DOMRect;
+  centerX: number;
+  centerY: number;
   dragging: boolean;
   hoverSq: Square | null;
   wasAlreadySelected: boolean;
@@ -78,7 +79,8 @@ interface MoveAnimation {
 
 const FILES = ["a", "b", "c", "d", "e", "f", "g", "h"] as const;
 const RANKS = ["8", "7", "6", "5", "4", "3", "2", "1"] as const;
-const ANIMATION_MS = 195;
+const ANIMATION_MS = 175;
+const MOVE_CONFIRMATION_MS = 700;
 
 function squareToCoords(sq: string, flipped: boolean): { col: number; row: number } {
   const fileIdx = FILES.indexOf(sq[0] as (typeof FILES)[number]);
@@ -293,6 +295,8 @@ export function BoardViewport({
   showArrows,
   interactive = true,
   allowedColor = null,
+  preferences,
+  awaitMoveConfirmation = false,
   maxWidthClass = "max-w-[580px] xl:max-w-[600px]",
   onMove,
 }: BoardViewportProps) {
@@ -300,11 +304,15 @@ export function BoardViewport({
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [selectedSq, setSelectedSq] = useState<Square | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const dragPreviewRef = useRef<HTMLDivElement | null>(null);
+  const dragTransformRef = useRef("");
   const [pendingPromo, setPendingPromo] = useState<{
     from: Square;
     to: Square;
     color: Color;
   } | null>(null);
+  const [pendingDrop, setPendingDrop] = useState<{ from: Square; to: Square; piece: PieceInfo } | null>(null);
   const [moveAnim, setMoveAnim] = useState<MoveAnimation | null>(null);
 
   const prevFenRef = useRef<string>(fen);
@@ -324,22 +332,29 @@ export function BoardViewport({
     prevBoardMapRef.current = nextMap;
 
     setSelectedSq(null);
+    dragRef.current = null;
     setDragState(null);
     setPendingPromo(null);
+    setPendingDrop(null);
 
     const seq = animSeqRef.current + 1;
     animSeqRef.current = seq;
 
+    if (animTimerRef.current !== null) {
+      window.clearTimeout(animTimerRef.current);
+      animTimerRef.current = null;
+    }
+
+    const dragged = justDraggedRef.current;
+    justDraggedRef.current = null;
     const diff = diffBoardTransition(prevMap, nextMap, lastMove, seq);
     if (diff.glides.length === 0) {
       setMoveAnim(null);
       return;
     }
 
-    const dragged = justDraggedRef.current;
-    justDraggedRef.current = null;
     const skipDraggedPiece =
-      dragged && Date.now() - dragged.at < 450
+      dragged && Date.now() - dragged.at < MOVE_CONFIRMATION_MS
         ? (g: GlidingPiece) => g.from === dragged.from && g.to === dragged.to
         : null;
 
@@ -359,12 +374,7 @@ export function BoardViewport({
     }
     playChessSound(soundKind);
 
-    if (animTimerRef.current !== null) {
-      window.clearTimeout(animTimerRef.current);
-      animTimerRef.current = null;
-    }
-
-    if (visibleGlides.length === 0 && diff.captures.length === 0) {
+    if (preferences?.animations === false || (visibleGlides.length === 0 && diff.captures.length === 0)) {
       setMoveAnim(null);
       return;
     }
@@ -379,7 +389,7 @@ export function BoardViewport({
       setMoveAnim((cur) => (cur && cur.seq === seq ? null : cur));
       animTimerRef.current = null;
     }, ANIMATION_MS + 25);
-  }, [fen, lastMove, chess]);
+  }, [fen, lastMove, chess, preferences?.animations]);
 
   useEffect(() => {
     return () => {
@@ -418,10 +428,16 @@ export function BoardViewport({
     return () => window.removeEventListener("keydown", onKey);
   }, [pendingPromo]);
 
+  useEffect(() => {
+    if (!pendingDrop) return;
+    const timer = window.setTimeout(() => setPendingDrop(null), MOVE_CONFIRMATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [pendingDrop]);
+
   const boardMatrix = chess.board();
   const turn = chess.turn();
   const inCheck = chess.inCheck();
-  const canInteractNow = interactive && (!allowedColor || allowedColor === turn);
+  const canInteractNow = interactive && !pendingDrop && (!allowedColor || allowedColor === turn);
 
   const kingInCheckSq = useMemo(() => {
     if (!inCheck) {
@@ -450,7 +466,7 @@ export function BoardViewport({
       map.set(mv.to, Boolean(mv.captured));
     }
     return map;
-  }, [chess, activeSourceSq, canInteractNow]);
+  }, [chess, fen, activeSourceSq, canInteractNow]);
 
   const hiddenByGlide = useMemo(() => {
     const set = new Set<string>();
@@ -489,7 +505,7 @@ export function BoardViewport({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pendingPromo || !canInteractNow) {
+    if (pendingPromo || !canInteractNow || dragRef.current) {
       return;
     }
     if (e.pointerType === "mouse" && e.button !== 0) {
@@ -519,21 +535,22 @@ export function BoardViewport({
       try {
         boardEl.setPointerCapture(e.pointerId);
       } catch {}
-      setDragState({
+      const { col, row } = squareToCoords(sq, flipped);
+      const drag = {
         pointerId: e.pointerId,
-        pointerType: e.pointerType,
         from: sq,
         piece: { color: piece.color, type: piece.type },
         startX: e.clientX,
         startY: e.clientY,
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top,
-        boardWidth: rect.width,
-        boardHeight: rect.height,
+        rect,
+        centerX: (col + .5) * boardEl.clientWidth / 8,
+        centerY: (row + .5) * boardEl.clientHeight / 8,
         dragging: false,
         hoverSq: sq,
         wasAlreadySelected,
-      });
+      };
+      dragRef.current = drag;
+      setDragState(drag);
       return;
     }
 
@@ -541,37 +558,39 @@ export function BoardViewport({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragState || dragState.pointerId !== e.pointerId) {
-      return;
-    }
-    const boardEl = boardRef.current;
-    if (!boardEl) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) {
       return;
     }
     e.preventDefault();
-    const rect = boardEl.getBoundingClientRect();
-    const dist = Math.hypot(e.clientX - dragState.startX, e.clientY - dragState.startY);
-    const dragging = dragState.dragging || dist >= 5;
-    const hoverSq = pointToSquare(e.clientX, e.clientY, rect, flipped);
-    setDragState((prev) =>
-      prev && prev.pointerId === e.pointerId
-        ? {
-            ...prev,
-            x: e.clientX - rect.left,
-            y: e.clientY - rect.top,
-            boardWidth: rect.width,
-            boardHeight: rect.height,
-            dragging,
-            hoverSq,
-          }
-        : prev
-    );
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (!drag.dragging && Math.hypot(dx, dy) < 5) {
+      return;
+    }
+
+    const transform = `translate3d(${drag.centerX + dx}px, ${drag.centerY + dy}px, 0) translate(-50%, -50%)`;
+    dragTransformRef.current = transform;
+    if (dragPreviewRef.current) {
+      dragPreviewRef.current.style.transform = transform;
+    }
+
+    const hoverSq = pointToSquare(e.clientX, e.clientY, drag.rect, flipped);
+    if (!drag.dragging || hoverSq !== drag.hoverSq) {
+      const next = { ...drag, dragging: true, hoverSq };
+      dragRef.current = next;
+      setDragState(next);
+    }
   };
 
   const finishPointer = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
-    if (!dragState || dragState.pointerId !== e.pointerId) {
+    const current = dragRef.current;
+    if (!current || current.pointerId !== e.pointerId) {
       return;
     }
+    dragRef.current = null;
+    setDragState(null);
+
     const boardEl = boardRef.current;
     if (boardEl) {
       try {
@@ -580,9 +599,6 @@ export function BoardViewport({
         }
       } catch {}
     }
-
-    const current = dragState;
-    setDragState(null);
 
     if (cancelled) {
       return;
@@ -593,7 +609,10 @@ export function BoardViewport({
       const dropSq = rect ? pointToSquare(e.clientX, e.clientY, rect, flipped) : current.hoverSq;
       if (dropSq && dropSq !== current.from) {
         const moved = tryExecuteMove(current.from, dropSq, true);
-        if (!moved) {
+        const needsPromotion = current.piece.type === "p" && (dropSq[1] === "1" || dropSq[1] === "8");
+        if (moved && awaitMoveConfirmation && !needsPromotion) {
+          setPendingDrop({ from: current.from, to: dropSq, piece: current.piece });
+        } else if (!moved) {
           setSelectedSq(null);
         }
       } else {
@@ -611,15 +630,20 @@ export function BoardViewport({
 
   const displayedRows = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
   const displayedCols = flipped ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
-  const squareSizePx = dragState ? dragState.boardWidth / 8 : 0;
 
   return (
     <div
       ref={boardRef}
+      style={preferences ? {
+        "--board-light": BOARD_THEMES[preferences.theme][0],
+        "--board-dark": BOARD_THEMES[preferences.theme][1],
+      } as React.CSSProperties : undefined}
+      data-animations={preferences?.animations}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={(e) => finishPointer(e, false)}
       onPointerCancel={(e) => finishPointer(e, true)}
+      onLostPointerCapture={(e) => finishPointer(e, true)}
       onContextMenu={(e) => e.preventDefault()}
       className={`board-surface relative aspect-square w-full ${maxWidthClass} rounded-md overflow-hidden border border-[#262E3D] select-none bg-[#12161E] touch-none shadow-[0_8px_28px_rgba(0,0,0,0.45)]`}
     >
@@ -627,20 +651,20 @@ export function BoardViewport({
         {displayedRows.map((r, visualRow) =>
           displayedCols.map((c, visualCol) => {
             const sq = `${FILES[c]}${RANKS[r]}` as Square;
-            const piece = boardMatrix[r][c];
+            const piece = pendingDrop?.to === sq ? pendingDrop.piece : boardMatrix[r][c];
             const isLight = (r + c) % 2 === 0;
             const isSelected = selectedSq === sq;
             const isLastFrom = lastMove?.from === sq;
             const isLastTo = lastMove?.to === sq;
             const isCheckSq = kingInCheckSq === sq;
-            const isTarget = legalTargets.has(sq);
+            const isTarget = preferences?.legalMoves !== false && legalTargets.has(sq);
             const isCapture = legalTargets.get(sq) === true;
             const isDragOrigin = Boolean(dragState?.dragging && dragState.from === sq);
             const isHoverTarget = Boolean(dragState?.dragging && dragState.hoverSq === sq);
             const isHiddenByGlide = hiddenByGlide.has(sq);
             const showBadgeHere = Boolean(moveBadge && moveBadge.square === sq);
 
-            let bgClass = isLight ? "bg-[#CFD8E0]" : "bg-[#6D8296]";
+            let bgClass = isLight ? "bg-[var(--board-light,#CFD8E0)]" : "bg-[var(--board-dark,#6D8296)]";
             if (isLastFrom || isLastTo) {
               bgClass = isLight ? "bg-[#DCE3A6]" : "bg-[#A9B568]";
             }
@@ -660,7 +684,7 @@ export function BoardViewport({
                   <span className="check-square-glow absolute inset-0 pointer-events-none z-0" />
                 )}
 
-                {visualCol === 0 && (
+                {preferences?.coordinates !== false && visualCol === 0 && (
                   <span
                     className={`absolute top-[1px] left-[2px] font-mono text-[8.5px] sm:text-[10px] font-semibold leading-none pointer-events-none z-10 ${
                       isCheckSq
@@ -673,7 +697,7 @@ export function BoardViewport({
                     {RANKS[r]}
                   </span>
                 )}
-                {visualRow === 7 && (
+                {preferences?.coordinates !== false && visualRow === 7 && (
                   <span
                     className={`absolute bottom-[1px] right-[2px] font-mono text-[8.5px] sm:text-[10px] font-semibold leading-none pointer-events-none z-10 ${
                       isCheckSq
@@ -687,14 +711,10 @@ export function BoardViewport({
                   </span>
                 )}
 
-                {piece && (
+                {piece && pendingDrop?.from !== sq && (
                   <div
-                    className={`piece-shadow w-[82%] h-[82%] sm:w-[86%] sm:h-[86%] z-10 pointer-events-none transition-opacity duration-75 ${
-                      isHiddenByGlide
-                        ? "opacity-0"
-                        : isDragOrigin
-                          ? "opacity-25"
-                          : "opacity-100"
+                    className={`piece-shadow w-[82%] h-[82%] sm:w-[86%] sm:h-[86%] z-10 pointer-events-none ${
+                      isHiddenByGlide || isDragOrigin ? "invisible" : ""
                     }`}
                   >
                     <ChessPieceSVG color={piece.color} type={piece.type} />
@@ -791,18 +811,13 @@ export function BoardViewport({
         </div>
       )}
 
-      {dragState?.dragging && squareSizePx > 0 && (
+      {dragState?.dragging && (
         <div
-          className="piece-drag-shadow absolute top-0 left-0 pointer-events-none z-40 will-change-transform"
-          style={{
-            width: `${squareSizePx * 1.14}px`,
-            height: `${squareSizePx * 1.14}px`,
-            transform: `translate3d(${dragState.x - squareSizePx * 0.57}px, ${
-              dragState.y -
-              squareSizePx * 0.57 -
-              (dragState.pointerType === "touch" ? squareSizePx * 0.44 : 0)
-            }px, 0)`,
+          ref={(element) => {
+            dragPreviewRef.current = element;
+            if (element) element.style.transform = dragTransformRef.current;
           }}
+          className="piece-shadow absolute top-0 left-0 w-[10.25%] h-[10.25%] sm:w-[10.75%] sm:h-[10.75%] pointer-events-none z-40 will-change-transform"
         >
           <ChessPieceSVG color={dragState.piece.color} type={dragState.piece.type} />
         </div>

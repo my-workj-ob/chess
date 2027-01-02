@@ -34,26 +34,22 @@ function getAudioContext(): AudioContext | null {
   return sharedCtx;
 }
 
-export function isSoundEnabled(): boolean {
-  if (cachedEnabled !== null) {
-    return cachedEnabled;
-  }
-  if (typeof window === "undefined") {
-    return true;
-  }
+export function readDeviceSoundPreference(): boolean {
+  if (typeof window === "undefined") return true;
   try {
-    const raw = window.localStorage.getItem(SOUND_STORAGE_KEY);
-    cachedEnabled = raw === null ? true : raw === "1";
-    return cachedEnabled;
+    return window.localStorage.getItem(SOUND_STORAGE_KEY) !== "0";
   } catch {
-    cachedEnabled = true;
     return true;
   }
 }
 
-export function setSoundEnabled(enabled: boolean): void {
+export function isSoundEnabled(): boolean {
+  return cachedEnabled ?? readDeviceSoundPreference();
+}
+
+export function setSoundEnabled(enabled: boolean, persist = true): void {
   cachedEnabled = enabled;
-  if (typeof window === "undefined") {
+  if (!persist || typeof window === "undefined") {
     return;
   }
   try {

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef } from "react";
-import { ChevronFirst, ChevronLast, ChevronLeft, ChevronRight } from "lucide-react";
+import { ListOrdered } from "lucide-react";
 import { DICTIONARY } from "@/lib/i18n";
 import { CATEGORY_TEXT_CLASS } from "@/lib/styles";
 import type { Language, MoveNode, ReviewedPly } from "@/lib/types";
@@ -13,8 +13,6 @@ interface MoveHistoryPanelProps {
   reviewedPlies?: ReviewedPly[];
   lang: Language;
   onSelectPly: (ply: number) => void;
-  onStepBack: () => void;
-  onStepForward: () => void;
 }
 
 export function MoveHistoryPanel({
@@ -24,15 +22,22 @@ export function MoveHistoryPanel({
   reviewedPlies,
   lang,
   onSelectPly,
-  onStepBack,
-  onStepForward,
 }: MoveHistoryPanelProps) {
   const t = DICTIONARY[lang];
+  const listRef = useRef<HTMLDivElement>(null);
   const activeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (activeBtnRef.current) {
-      activeBtnRef.current.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    const list = listRef.current;
+    const active = activeBtnRef.current;
+    if (!list || !active) return;
+
+    const listBounds = list.getBoundingClientRect();
+    const moveBounds = active.getBoundingClientRect();
+    if (moveBounds.bottom > listBounds.bottom) {
+      list.scrollTop += moveBounds.bottom - listBounds.bottom;
+    } else if (moveBounds.top < listBounds.top) {
+      list.scrollTop += moveBounds.top - listBounds.top;
     }
   }, [currentPly, moves.length]);
 
@@ -80,9 +85,10 @@ export function MoveHistoryPanel({
         ref={active ? activeBtnRef : null}
         type="button"
         onClick={() => onSelectPly(node.ply)}
+        aria-current={active ? "step" : undefined}
         className={`flex items-center justify-between px-2 py-1.5 sm:py-1 rounded text-left font-mono text-xs transition-colors cursor-pointer ${
           active
-            ? "bg-[#10B981]/20 text-[#F8FAFC] font-semibold"
+            ? "bg-[#362956] text-[#F0E8FF] font-semibold"
             : "text-[#CBD5E1] hover:bg-[#1B2230]"
         }`}
       >
@@ -98,9 +104,10 @@ export function MoveHistoryPanel({
 
   return (
     <div className="flex flex-col">
-      <div className="overflow-y-auto px-2 py-2 min-h-[150px] max-h-[240px]">
+      <div ref={listRef} className="analysis-move-list">
         {rows.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6">
+          <div className="analysis-empty">
+            <ListOrdered aria-hidden="true" />
             <p className="text-xs font-medium text-[#CBD5E1]">{t.noMovesYet}</p>
             <p className="text-xs text-[#94A3B8] mt-1">{t.playOrImportHint}</p>
           </div>
@@ -122,44 +129,6 @@ export function MoveHistoryPanel({
         )}
       </div>
 
-      <div className="grid grid-cols-4 gap-1.5 p-2 border-t border-[#1E2532] bg-[#141923]">
-        <button
-          type="button"
-          onClick={() => onSelectPly(0)}
-          disabled={!inVariation && currentPly === 0}
-          className="flex items-center justify-center min-h-[40px] sm:min-h-[32px] rounded bg-[#1A212E] hover:bg-[#232C3D] disabled:opacity-35 text-[#CBD5E1] cursor-pointer"
-          aria-label={t.firstMove}
-        >
-          <ChevronFirst className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onStepBack}
-          disabled={!inVariation && currentPly === 0}
-          className="flex items-center justify-center min-h-[40px] sm:min-h-[32px] rounded bg-[#1A212E] hover:bg-[#232C3D] disabled:opacity-35 text-[#CBD5E1] cursor-pointer"
-          aria-label={t.prevMove}
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onStepForward}
-          disabled={!inVariation && currentPly >= moves.length}
-          className="flex items-center justify-center min-h-[40px] sm:min-h-[32px] rounded bg-[#1A212E] hover:bg-[#232C3D] disabled:opacity-35 text-[#CBD5E1] cursor-pointer"
-          aria-label={t.nextMove}
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={() => onSelectPly(moves.length)}
-          disabled={!inVariation && currentPly >= moves.length}
-          className="flex items-center justify-center min-h-[40px] sm:min-h-[32px] rounded bg-[#1A212E] hover:bg-[#232C3D] disabled:opacity-35 text-[#CBD5E1] cursor-pointer"
-          aria-label={t.lastMove}
-        >
-          <ChevronLast className="w-4 h-4" />
-        </button>
-      </div>
     </div>
   );
 }

@@ -1,351 +1,270 @@
 "use client";
 
-import React, { useState } from "react";
-import { BarChart3, Download, Globe, Loader2 } from "lucide-react";
-import { fetchExternalGamesPage } from "@/lib/api";
+import { useId, useRef, useState } from "react";
+import { validateFen } from "chess.js";
+import { ArrowRight, BarChart3, Download, Eraser, Upload } from "lucide-react";
 import { DICTIONARY, PRESET_ITEMS } from "@/lib/i18n";
-import type { ImportedGame, Language } from "@/lib/types";
+import type { Language } from "@/lib/types";
+import { CustomSelect } from "./CustomSelect";
+import { ExternalGamesBrowser, type GameActionResult, type ReviewGame } from "./ExternalGamesBrowser";
+import { MiniBoardSVG } from "./MiniBoardSVG";
 
 interface ImportViewProps {
+  initialTab?: ImportTab;
   lang: Language;
-  onLoadPgn: (pgn: string, source?: string) => { ok: boolean; error?: string };
-  onLoadFen: (fen: string) => { ok: boolean; error?: string };
-  onAnalyzePgn?: (
-    pgn: string,
-    meta: { headline?: string; result?: string; reason?: string; source?: string }
-  ) => void;
+  maxPgnBytes?: number;
+  onLoadPgn: (pgn: string, source?: string) => GameActionResult;
+  onLoadFen: (fen: string) => GameActionResult;
+  onAnalyzePgn?: ReviewGame;
 }
 
-type ImportTab = "external" | "pgn" | "fen" | "presets";
+export type ImportTab = "external" | "pgn" | "fen" | "presets";
+type ImportSource = "chesscom" | "lichess" | "pgn" | "fen" | "presets";
+const sources = ["chesscom", "lichess", "pgn", "fen"] as const;
+
+function pgnGames(text: string): string[] {
+  const parts: string[] = [];
+  let lines: string[] = [];
+  let hasMoves = false;
+  let insideComment = false;
+  for (const line of text.trim().split(/\r?\n/)) {
+    const clean = line.trim();
+    if (!insideComment && clean.startsWith("%")) continue;
+    const isHeader = !insideComment && /^\[[A-Za-z0-9_]+\s+"/.test(clean);
+    if (isHeader && hasMoves) {
+      parts.push(lines.join("\n").trim());
+      lines = [];
+      hasMoves = false;
+    }
+    lines.push(line);
+    if (isHeader) continue;
+    if (clean && !clean.startsWith(";") && !insideComment) hasMoves = true;
+    for (const char of line) {
+      if (!insideComment && char === ";") break;
+      if (char === "{") insideComment = true;
+      if (char === "}") insideComment = false;
+    }
+  }
+  const last = lines.join("\n").trim();
+  if (last) parts.push(last);
+  return parts;
+}
+
+function pgnTitle(pgn: string, index: number) {
+  const white = pgn.match(/^\[White\s+"([^"]+)"\]/m)?.[1];
+  const black = pgn.match(/^\[Black\s+"([^"]+)"\]/m)?.[1];
+  return [`#${index + 1}`, [white, black].filter(Boolean).join(" — ")].filter(Boolean).join(" · ");
+}
 
 export function ImportView({
-  lang,
-  onLoadPgn,
-  onLoadFen,
-  onAnalyzePgn,
+  initialTab = "external", lang, maxPgnBytes = 256 * 1024, onLoadPgn, onLoadFen, onAnalyzePgn,
 }: ImportViewProps) {
+  const id = useId();
   const t = DICTIONARY[lang];
-  const [tab, setTab] = useState<ImportTab>("external");
-  const [pgnText, setPgnText] = useState("");
-  const [fenText, setFenText] = useState("");
-  const [source, setSource] = useState<"chesscom" | "lichess">("chesscom");
-  const [username, setUsername] = useState("");
-  const [loadingExt, setLoadingExt] = useState(false);
-  const [loadingMoreExt, setLoadingMoreExt] = useState(false);
-  const [externalGames, setExternalGames] = useState<ImportedGame[]>([]);
-  const [hasMoreExt, setHasMoreExt] = useState(false);
-  const [nextCursorExt, setNextCursorExt] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const tr = (uz: string, en: string) => lang === "uz" ? uz : en;
+  const [tab, setTab] = useState<ImportSource>(initialTab === "external" ? "chesscom" : initialTab);
+  const [pgn, setPgn] = useState("");
+  const [fen, setFen] = useState("");
+  const [fileName, setFileName] = useState("");
+  const [archive, setArchive] = useState<string[]>([]);
+  const [archiveIndex, setArchiveIndex] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [error, setError] = useState("");
+  const readSequence = useRef(0);
+  const fenValue = fen.trim();
+  const validFen = Boolean(fenValue) && validateFen(fenValue).ok;
+  const isExternal = tab === "chesscom" || tab === "lichess";
+  const limit = Math.round(maxPgnBytes / 1024);
+  const tooLarge = tr(`PGN hajmi ${limit} KB dan oshmasin.`, `PGN must be ${limit} KB or smaller.`);
 
-  const localizeErr = (code?: string): string => {
-    if (code === "invalidFen") {
-      return t.invalidFenErr;
-    }
-    if (code === "invalidPgn") {
-      return t.invalidPgnErr;
-    }
-    return code || t.invalidPgnErr;
-  };
+  function selectTab(next: ImportSource) {
+    setTab(next);
+    setError("");
+  }
 
-  const handleFetchExternal = async (cursor = "", append = false) => {
-    if (!username.trim()) {
+  function handleResult(result: GameActionResult) {
+    if (!result.ok) setError(result.error === "invalidFen" ? t.invalidFenErr : t.invalidPgnErr);
+  }
+
+  function setArchiveParts(parts: string[]) {
+    setArchive(parts.length > 1 ? parts : []);
+    setArchiveIndex(0);
+    setPgn(parts[0] ?? "");
+  }
+
+  async function loadFile(file: File) {
+    const sequence = ++readSequence.current;
+    setError("");
+    if (file.size > maxPgnBytes) {
+      setReading(false);
+      setError(tooLarge);
       return;
     }
-    if (append) {
-      setLoadingMoreExt(true);
-    } else {
-      setLoadingExt(true);
-    }
-    setErrorMsg(null);
+    setReading(true);
     try {
-      const page = await fetchExternalGamesPage(source, username.trim(), 50, cursor);
-      setExternalGames((prev) => (append ? [...prev, ...page.games] : page.games));
-      setHasMoreExt(page.hasMore);
-      setNextCursorExt(page.nextCursor || "");
-      if (!append && page.games.length === 0) {
-        setErrorMsg(t.noGamesFound);
+      const parts = pgnGames(await file.text());
+      if (sequence !== readSequence.current) return;
+      if (!parts.length) {
+        setError(t.invalidPgnErr);
+        return;
       }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : t.noGamesFound);
+      setFileName(file.name);
+      setArchiveParts(parts);
+    } catch {
+      if (sequence === readSequence.current) setError(tr("Fayl o‘qilmadi.", "Could not read the file."));
     } finally {
-      setLoadingExt(false);
-      setLoadingMoreExt(false);
+      if (sequence === readSequence.current) setReading(false);
     }
-  };
+  }
+
+  async function openPgn(review: boolean) {
+    if (reviewing || reading) return;
+    setError("");
+    if (new TextEncoder().encode(pgn).length > maxPgnBytes) {
+      setError(tooLarge);
+      return;
+    }
+    const parts = pgnGames(pgn);
+    if (!parts.length) {
+      setError(t.invalidPgnErr);
+      return;
+    }
+    if (parts.length > 1) {
+      setArchiveParts(parts);
+      setError(tr("Bir nechta partiya topildi. Ro‘yxatdan bittasini tanlang.", "Multiple games found. Choose one from the list."));
+      return;
+    }
+    if (!review || !onAnalyzePgn) {
+      handleResult(onLoadPgn(parts[0], "pgn_import"));
+      return;
+    }
+    setReviewing(true);
+    try {
+      const result = await onAnalyzePgn(parts[0], { source: "pgn_import" });
+      if (result) handleResult(result);
+    } catch {
+      setError(tr("Tahlilni boshlashda xatolik yuz berdi.", "Could not start the review."));
+    } finally {
+      setReviewing(false);
+    }
+  }
 
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full max-w-[920px] px-2.5 md:px-0 py-3 sm:py-4 space-y-4">
-        <div className="space-y-1">
-          <h1 className="text-base sm:text-lg font-semibold text-[#F8FAFC]">
-            {t.importModalTitle}
-          </h1>
-          <p className="text-xs text-[#94A3B8]">
-            {lang === "uz"
-              ? "Chess.com, Lichess, PGN matni, FEN holati yoki mashhur partiyalardan birini yuklang."
-              : "Import games from Chess.com, Lichess, PGN text, FEN position, or classic master games."}
-          </p>
+    <main className="analysis-scroll">
+      <div className="import-workspace">
+        <header className="library-heading">
+          <h1>{tr("Partiya yuklash", "Import a game")}</h1>
+        </header>
+
+        <div className="import-sources" role="tablist" aria-label={tr("Yuklash manbasi", "Import source")}>
+          {sources.map((source, index) => (
+            <button key={source} id={`${id}-${source}`} type="button" role="tab" aria-selected={tab === source}
+              aria-controls={`${id}-panel`} tabIndex={tab === source || (tab === "presets" && index === 0) ? 0 : -1}
+              onClick={() => selectTab(source)} onKeyDown={(event) => {
+                const nextIndex = event.key === "ArrowRight" ? (index + 1) % sources.length
+                  : event.key === "ArrowLeft" ? (index + sources.length - 1) % sources.length
+                  : event.key === "Home" ? 0 : event.key === "End" ? sources.length - 1 : -1;
+                if (nextIndex === -1) return;
+                event.preventDefault();
+                selectTab(sources[nextIndex]);
+                document.getElementById(`${id}-${sources[nextIndex]}`)?.focus();
+              }}>
+              {{ chesscom: "Chess.com", lichess: "Lichess", pgn: "PGN", fen: "FEN" }[source]}
+            </button>
+          ))}
         </div>
 
-        <div className="rounded-xl border border-[#232B38] bg-[#12161E] overflow-hidden">
-          <div
-            role="tablist"
-            className="grid grid-cols-2 sm:grid-cols-4 border-b border-[#1E2532] bg-[#141923] text-xs"
-          >
-            {(
-              [
-                ["external", t.externalTab],
-                ["pgn", t.pgnTab],
-                ["fen", t.fenTab],
-                ["presets", t.presetsTab],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                role="tab"
-                aria-selected={tab === key}
-                type="button"
-                onClick={() => {
-                  setTab(key);
-                  setErrorMsg(null);
-                }}
-                className={`whitespace-nowrap min-h-[44px] px-3 font-medium transition-colors cursor-pointer ${
-                  tab === key
-                    ? "text-[#10B981] border-b-2 border-[#10B981] bg-[#12161E]"
-                    : "text-[#94A3B8] hover:text-[#F1F5F9]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        {error && <p className="play-error" role="alert">{error}</p>}
 
-          <div className="p-4 sm:p-5 space-y-4 min-h-[320px]">
-            {errorMsg && (
-              <div
-                role="alert"
-                className="px-3 py-2 rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 text-xs text-[#FCA5A5]"
-              >
-                {errorMsg}
+        <div id={`${id}-panel`} role={tab === "presets" ? undefined : "tabpanel"}
+          aria-labelledby={tab === "presets" ? undefined : `${id}-${tab}`}>
+          {isExternal && <ExternalGamesBrowser key={tab} source={tab} lang={lang}
+            onAnalyzeGame={onAnalyzePgn} onOpenBoard={onLoadPgn} />}
+
+          {tab === "pgn" && (
+            <section className="import-panel" aria-labelledby={`${id}-pgn-title`}>
+              <div className="import-panel-heading">
+                <h2 id={`${id}-pgn-title`}>{tr("PGN fayl yoki matn", "PGN file or text")}</h2>
+                <label className="analysis-button import-file">
+                  <Upload aria-hidden="true" />{reading ? tr("O‘qilmoqda…", "Reading…") : tr("Fayl tanlash", "Choose file")}
+                  <input type="file" accept=".pgn,.txt,application/x-chess-pgn,text/plain"
+                    aria-label={tr("PGN fayl tanlash", "Choose PGN file")}
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      if (file) void loadFile(file);
+                      event.currentTarget.value = "";
+                    }} />
+                </label>
               </div>
-            )}
-
-            {tab === "external" && (
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <select
-                    aria-label="Platform"
-                    value={source}
-                    onChange={(e) => {
-                      setSource(e.target.value as "chesscom" | "lichess");
-                      setExternalGames([]);
-                      setHasMoreExt(false);
-                      setNextCursorExt("");
-                    }}
-                    className="min-h-[42px] rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 py-2 text-xs text-[#F1F5F9]"
-                  >
-                    <option value="chesscom">Chess.com</option>
-                    <option value="lichess">Lichess</option>
-                  </select>
-                  <input
-                    type="text"
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        void handleFetchExternal("", false);
-                      }
-                    }}
-                    placeholder={t.usernamePlaceholder}
-                    className="flex-1 min-h-[42px] rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 py-2 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-                  />
-                  <button
-                    type="button"
-                    disabled={loadingExt || !username.trim()}
-                    onClick={() => void handleFetchExternal("", false)}
-                    className="min-h-[42px] px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {loadingExt ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Globe className="w-3.5 h-3.5" />
-                    )}
-                    <span>{t.fetchGames}</span>
-                  </button>
-                </div>
-
-                {externalGames.length > 0 ? (
-                  <div className="space-y-2 max-h-[420px] overflow-y-auto pr-1">
-                    {externalGames.map((g, idx) => (
-                      <div
-                        key={`${g.id}-${idx}`}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#232C3B] bg-[#161C27]"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-[#F1F5F9] truncate">
-                            {g.white} {g.whiteRating ? `(${g.whiteRating})` : ""} — {g.black}{" "}
-                            {g.blackRating ? `(${g.blackRating})` : ""}
-                          </div>
-                          <div className="text-[11px] text-[#94A3B8] flex items-center gap-2 mt-0.5">
-                            <span className="font-mono text-[#E2E8F0]">{g.result}</span>
-                            {g.timeControl && <span>• {g.timeControl}</span>}
-                            {g.date && <span>• {g.date}</span>}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const res = onLoadPgn(g.pgn, source);
-                              if (!res.ok) {
-                                setErrorMsg(localizeErr(res.error));
-                              }
-                            }}
-                            className="h-8 px-2.5 rounded-md border border-[#2A3548] bg-[#12161E] hover:bg-[#1B2230] text-[11px] font-medium text-[#CBD5E1] cursor-pointer"
-                          >
-                            {lang === "uz" ? "Doskada ochish" : "Open Board"}
-                          </button>
-                          {onAnalyzePgn && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onAnalyzePgn(g.pgn, {
-                                  headline: `${g.white} — ${g.black}`,
-                                  result: g.result,
-                                  source,
-                                })
-                              }
-                              className="h-8 px-2.5 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                            >
-                              <BarChart3 className="w-3 h-3" />
-                              <span>{lang === "uz" ? "Tahlil" : "Review"}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                    {hasMoreExt && (
-                      <button
-                        type="button"
-                        disabled={loadingMoreExt}
-                        onClick={() => void handleFetchExternal(nextCursorExt, true)}
-                        className="w-full h-9 rounded-lg border border-[#252E3E] bg-[#141923] hover:bg-[#1B2230] text-xs font-medium text-[#CBD5E1] cursor-pointer"
-                      >
-                        {loadingMoreExt
-                          ? lang === "uz"
-                            ? "Yuklanmoqda..."
-                            : "Loading..."
-                          : lang === "uz"
-                            ? "Yana o'yinlarni yuklash"
-                            : "Load more games"}
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div className="rounded-lg border border-dashed border-[#232B38] bg-[#0F131A] p-8 text-center text-xs text-[#64748B]">
-                    {lang === "uz"
-                      ? "Chess.com yoki Lichess foydalanuvchi nomingizni kiriting va barcha o'yinlaringizni yuklang."
-                      : "Enter your Chess.com or Lichess username to load your games."}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {tab === "pgn" && (
-              <div className="space-y-3">
-                <textarea
-                  value={pgnText}
-                  onChange={(e) => setPgnText(e.target.value)}
-                  rows={9}
-                  placeholder={t.pgnPlaceholder}
-                  className="w-full rounded-lg border border-[#252E3E] bg-[#0D1017] p-3 font-mono text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-                />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const res = onLoadPgn(pgnText, "pgn_import");
-                      if (!res.ok) {
-                        setErrorMsg(localizeErr(res.error));
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>{t.loadGame}</span>
-                  </button>
-                  {onAnalyzePgn && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!pgnText.trim()) {
-                          setErrorMsg(t.invalidPgnErr);
-                          return;
-                        }
-                        onAnalyzePgn(pgnText, { source: "pgn_import" });
-                      }}
-                      className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg border border-[#10B981]/40 bg-[#10B981]/12 hover:bg-[#10B981]/20 text-[#34D399] text-xs font-semibold cursor-pointer"
-                    >
-                      <BarChart3 className="w-3.5 h-3.5" />
-                      <span>{lang === "uz" ? "Darhol tahlil qilish" : "Analyze immediately"}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {tab === "fen" && (
-              <div className="space-y-3">
-                <input
-                  type="text"
-                  value={fenText}
-                  onChange={(e) => setFenText(e.target.value)}
-                  placeholder={t.fenPlaceholder}
-                  className="w-full rounded-lg border border-[#252E3E] bg-[#0D1017] px-3 py-3 font-mono text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const res = onLoadFen(fenText);
-                    if (!res.ok) {
-                      setErrorMsg(localizeErr(res.error));
-                    }
+              {fileName && <small className="import-muted">{fileName}</small>}
+              {archive.length > 1 && <div className="import-label">
+                <span>{tr(`${archive.length} ta partiyadan birini tanlang`, `Choose one of ${archive.length} games`)}</span>
+                <CustomSelect<number>
+                  ariaLabel={tr(`${archive.length} ta partiyadan birini tanlang`, `Choose one of ${archive.length} games`)}
+                  value={archiveIndex}
+                  onChange={(index) => {
+                    setArchiveIndex(index);
+                    setPgn(archive[index]);
+                    setError("");
                   }}
-                  className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{t.loadPosition}</span>
+                  options={archive.map((game, index) => ({ value: index, label: pgnTitle(game, index) }))}
+                />
+              </div>}
+              <label className="import-label">{tr("PGN matni", "PGN text")}
+                <textarea className="import-editor" spellCheck={false} rows={8} value={pgn}
+                  disabled={reading} onChange={(event) => { setPgn(event.target.value); setError(""); }}
+                  placeholder="1. e4 e5 2. Nf3 Nc6" />
+              </label>
+              <div className="import-actions">
+                <button type="button" className="analysis-button" disabled={!pgn.trim() || reading || reviewing} onClick={() => void openPgn(false)}>
+                  {tr("Doskada ochish", "Open board")}
                 </button>
+                {onAnalyzePgn && <button type="button" className="play-action" disabled={!pgn.trim() || reading || reviewing}
+                  onClick={() => void openPgn(true)}><BarChart3 aria-hidden="true" />{tr("To‘liq tahlil", "Full review")}</button>}
               </div>
-            )}
+            </section>
+          )}
 
-            {tab === "presets" && (
-              <div className="space-y-2">
-                {PRESET_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      const res = item.pgn ? onLoadPgn(item.pgn, "preset") : onLoadFen(item.fen || "");
-                      if (!res.ok) {
-                        setErrorMsg(localizeErr(res.error));
-                      }
-                    }}
-                    className="w-full min-h-[48px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg border border-[#232C3B] bg-[#161C27] hover:border-[#10B981]/50 text-left transition-colors cursor-pointer"
-                  >
-                    <span className="text-xs font-medium text-[#F1F5F9]">
-                      {lang === "uz" ? item.titleUz : item.titleEn}
-                    </span>
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[#1E2736] text-[#CBD5E1] whitespace-nowrap shrink-0">
-                      {lang === "uz" ? item.tagUz : item.tagEn}
-                    </span>
+          {tab === "fen" && (
+            <section className="import-panel import-position" aria-labelledby={`${id}-fen-title`}>
+              <form onSubmit={(event) => { event.preventDefault(); handleResult(onLoadFen(fenValue)); }}>
+                <h2 id={`${id}-fen-title`}>{tr("FEN orqali doska holati", "Board position from FEN")}</h2>
+                <label className="import-label">{tr("FEN kodi", "FEN code")}
+                  <textarea className="import-editor import-fen-editor" spellCheck={false} autoCapitalize="none"
+                    rows={3} value={fen} onChange={(event) => { setFen(event.target.value); setError(""); }}
+                    placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1" />
+                </label>
+                <div className="import-actions">
+                  {fen && <button type="button" className="analysis-button" onClick={() => { setFen(""); setError(""); }}>
+                    <Eraser aria-hidden="true" />{tr("Tozalash", "Clear")}
+                  </button>}
+                  <button type="submit" className="play-action" disabled={!fenValue}>{tr("Tahlil doskasini ochish", "Open analysis board")}
+                    <ArrowRight aria-hidden="true" />
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
+                </div>
+              </form>
+              {validFen && <figure className="import-fen-preview"><MiniBoardSVG fen={fenValue} size={170} />
+                <figcaption>{tr("Doska ko‘rinishi", "Board preview")}</figcaption></figure>}
+            </section>
+          )}
+
+          {tab === "presets" && <section className="import-panel">
+            <h2>{tr("Namunaviy partiyalar va holatlar", "Example games and positions")}</h2>
+            <div className="import-examples">
+              {PRESET_ITEMS.map((item) => <button key={item.id} type="button" className="analysis-button"
+                onClick={() => handleResult(item.pgn ? onLoadPgn(item.pgn, "preset") : onLoadFen(item.fen || ""))}>
+                <span>{lang === "uz" ? item.titleUz : item.titleEn}</span>
+                <small>{lang === "uz" ? item.tagUz : item.tagEn}</small><ArrowRight aria-hidden="true" />
+              </button>)}
+            </div>
+          </section>}
         </div>
+
+        {tab !== "presets" && <button type="button" className="analysis-button import-samples" onClick={() => selectTab("presets")}>
+          <Download aria-hidden="true" />{tr("Namunaviy partiyalar", "Example games")}
+        </button>}
       </div>
-    </div>
+    </main>
   );
 }

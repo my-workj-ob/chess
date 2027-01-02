@@ -1,17 +1,20 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { CustomSelect } from "./CustomSelect";
 import {
   Check,
   Download,
   FolderOpen,
   Pencil,
-  Play,
+  ArrowUpRight,
+  Ellipsis,
   RotateCcw,
   Search,
   Star,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   deleteLibraryGame,
@@ -24,7 +27,7 @@ import {
 } from "@/lib/libraryApi";
 import { exportTreeToPGN, normalizeTreeData } from "@/lib/moveTree";
 import type { Language } from "@/lib/types";
-import { ExternalGamesBrowser } from "./ExternalGamesBrowser";
+import { ExternalGamesBrowser, type GameActionResult, type ReviewGame } from "./ExternalGamesBrowser";
 import { MiniBoardSVG } from "./MiniBoardSVG";
 
 interface GameLibraryViewProps {
@@ -33,11 +36,8 @@ interface GameLibraryViewProps {
   activeGameId?: string | null;
   onOpenGame: (record: SavedGameRecord) => void;
   onOpenImport: () => void;
-  onAnalyzeExternalGame: (
-    pgn: string,
-    meta: { headline?: string; result?: string; reason?: string; source?: string }
-  ) => void;
-  onOpenExternalBoard: (pgn: string, source: "chesscom" | "lichess") => void;
+  onAnalyzeExternalGame: ReviewGame;
+  onOpenExternalBoard: (pgn: string, source: "chesscom" | "lichess") => void | GameActionResult;
 }
 
 type LibrarySourceTab = "saved" | "chesscom" | "lichess";
@@ -60,6 +60,11 @@ export function GameLibraryView({
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [restored, setRestored] = useState(false);
+  const listRequest = useRef<AbortController | null>(null);
+  const openRequest = useRef<AbortController | null>(null);
+  const mutation = useRef(false);
+  const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,102 +77,132 @@ export function GameLibraryView({
   const [renameText, setRenameText] = useState("");
   const [lastDeleted, setLastDeleted] = useState<GameSummaryItem | null>(null);
 
+  const queryKey = `mirachess_library_query_${userId ?? "guest"}`;
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 260);
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(queryKey) || "{}");
+      if (typeof saved.search === "string") {
+        setSearch(saved.search);
+        setDebouncedSearch(saved.search.trim());
+      }
+      if (["all", "favorites", "analyzed", "unfinished", "imported", "trash"].includes(saved.filter)) setFilter(saved.filter);
+      if (["opened", "updated", "created", "accuracy"].includes(saved.sort)) setSort(saved.sort);
+      if (["saved", "chesscom", "lichess"].includes(saved.sourceTab)) setSourceTab(saved.sourceTab);
+    } catch {}
+    setRestored(true);
+    return () => {
+      openRequest.current?.abort();
+      openRequest.current = null;
+    };
+  }, [queryKey]);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      sessionStorage.setItem(queryKey, JSON.stringify({ search, filter, sort, sourceTab }));
+    } catch {}
+  }, [queryKey, restored, search, filter, sort, sourceTab]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 220);
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const loadPage = useCallback(
-    async (cursor?: string, append = false) => {
-      if (!userId) {
-        return;
-      }
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoading(true);
-      }
-      setError(null);
-      try {
-        const res = await listLibraryGames({
-          search: debouncedSearch || undefined,
-          filter: filter === "all" ? undefined : filter,
-          sort,
-          limit: 20,
-          cursor,
-        });
-        setItems((prev) => (append ? [...prev, ...res.items] : res.items));
-        setTotalCount(res.totalCount);
-        setNextCursor(res.nextCursor);
-        setHasMore(res.hasMore);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load games");
-      } finally {
+  const loadPage = useCallback(async (cursor?: string, quiet = false) => {
+    if (!userId || sourceTab !== "saved") {
+      setLoading(false);
+      return;
+    }
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    const { signal } = controller;
+    setLoading(!cursor && !quiet);
+    setLoadingMore(!!cursor);
+    setError(null);
+    try {
+      const result = await listLibraryGames({
+        search: debouncedSearch || undefined, filter: filter === "all" ? undefined : filter, sort, limit: 20, cursor,
+      }, signal);
+      if (signal.aborted) return;
+      setItems((previous) => {
+        if (!cursor) return result.items;
+        const loaded = new Set(previous.map((item) => item.id));
+        return [...previous, ...result.items.filter((item) => !loaded.has(item.id))];
+      });
+      setTotalCount(result.totalCount);
+      setNextCursor(result.nextCursor);
+      setHasMore(result.hasMore);
+    } catch {
+      if (!signal.aborted) setError(lang === "uz" ? "Partiyalar ro‘yxati yuklanmadi." : "Could not load your games.");
+    } finally {
+      if (!signal.aborted) {
         setLoading(false);
         setLoadingMore(false);
       }
-    },
-    [userId, debouncedSearch, filter, sort]
-  );
+    }
+  }, [userId, sourceTab, debouncedSearch, filter, sort, lang]);
 
   useEffect(() => {
-    void loadPage(undefined, false);
-  }, [loadPage]);
+    if (!restored) return;
+    void loadPage();
+    return () => listRequest.current?.abort();
+  }, [loadPage, restored]);
 
   const handleOpen = async (id: string) => {
+    if (openRequest.current) return;
+    const request = new AbortController();
+    openRequest.current = request;
     setOpeningId(id);
     setError(null);
     try {
-      const full = await fetchLibraryGame(id);
-      onOpenGame(full);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Unable to open game");
+      const full = await fetchLibraryGame(id, request.signal);
+      if (!request.signal.aborted) onOpenGame(full);
+    } catch {
+      if (!request.signal.aborted) setError(lang === "uz" ? "Partiyani tahlilga ochib bo‘lmadi." : "Could not open the game for analysis.");
     } finally {
-      setOpeningId(null);
+      if (!request.signal.aborted) {
+        openRequest.current = null;
+        setOpeningId(null);
+      }
     }
   };
 
-  const handleToggleFavorite = async (item: GameSummaryItem) => {
-    const nextFav = !item.isFavorite;
-    setItems((prev) => prev.map((g) => (g.id === item.id ? { ...g, isFavorite: nextFav } : g)));
+  const changeGame = async (id: string, action: () => Promise<unknown>, onSuccess?: () => void) => {
+    if (mutation.current) return;
+    mutation.current = true;
+    setMutatingId(id);
+    setError(null);
     try {
-      await patchLibraryGame(item.id, { isFavorite: nextFav });
+      await action();
+      onSuccess?.();
+      await refreshList.current();
     } catch {
-      setItems((prev) => prev.map((g) => (g.id === item.id ? { ...g, isFavorite: item.isFavorite } : g)));
+      setError(lang === "uz" ? "O‘zgarishni saqlab bo‘lmadi." : "Could not save the change.");
+    } finally {
+      mutation.current = false;
+      setMutatingId(null);
     }
   };
 
-  const handleSaveRename = async (id: string) => {
-    const clean = renameText.trim();
-    if (!clean) {
-      setRenamingId(null);
-      return;
-    }
-    setItems((prev) => prev.map((g) => (g.id === id ? { ...g, title: clean } : g)));
-    setRenamingId(null);
-    try {
-      await patchLibraryGame(id, { title: clean });
-    } catch {}
+  const refreshList = useRef(() => loadPage(undefined, true));
+  useEffect(() => {
+    refreshList.current = () => loadPage(undefined, true);
+  }, [loadPage]);
+
+  const handleToggleFavorite = (item: GameSummaryItem) =>
+    changeGame(item.id, () => patchLibraryGame(item.id, { isFavorite: !item.isFavorite }));
+
+  const handleSaveRename = (id: string) => {
+    const title = renameText.trim();
+    if (title) return changeGame(id, () => patchLibraryGame(id, { title }), () => setRenamingId(null));
   };
 
-  const handleDelete = async (item: GameSummaryItem) => {
-    setItems((prev) => prev.filter((g) => g.id !== item.id));
-    setTotalCount((c) => Math.max(0, c - 1));
-    setLastDeleted(item);
-    try {
-      await deleteLibraryGame(item.id);
-    } catch {
-      void loadPage(undefined, false);
-    }
-  };
+  const handleDelete = (item: GameSummaryItem) =>
+    changeGame(item.id, () => deleteLibraryGame(item.id), () => setLastDeleted(item));
 
-  const handleRestore = async (id: string) => {
-    try {
-      await restoreLibraryGame(id);
-      setLastDeleted(null);
-      void loadPage(undefined, false);
-    } catch {}
-  };
+  const handleRestore = (id: string) =>
+    changeGame(id, () => restoreLibraryGame(id), () => setLastDeleted(null));
 
   const handleExportPGN = async (item: GameSummaryItem) => {
     try {
@@ -191,357 +226,217 @@ export function GameLibraryView({
       a.download = `${(full.title || "mirachess-game").replace(/[^a-zA-Z0-9_-]+/g, "_")}.pgn`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch {}
+    } catch {
+      setError(lang === "uz" ? "PGN faylini tayyorlab bo‘lmadi." : "Could not export the PGN.");
+    }
   };
 
   const filters: Array<{ key: FilterKey; uz: string; en: string }> = [
     { key: "all", uz: "Barchasi", en: "All" },
     { key: "favorites", uz: "Sevimlilar", en: "Favorites" },
     { key: "analyzed", uz: "Tahlil qilingan", en: "Reviewed" },
-    { key: "unfinished", uz: "Tugallanmagan", en: "In Progress" },
+    { key: "unfinished", uz: "Qisman tahlil qilingan", en: "Partially reviewed" },
     { key: "imported", uz: "Yuklangan", en: "Imported" },
     { key: "trash", uz: "Savat", en: "Trash" },
   ];
 
+  const tr = (uz: string, en: string) => lang === "uz" ? uz : en;
+  const hasQuery = Boolean(search.trim()) || filter !== "all";
+  const resetQuery = () => {
+    setSearch("");
+    setDebouncedSearch("");
+    setFilter("all");
+  };
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto">
-      <div className="w-full max-w-[1120px] px-2.5 md:px-0 py-3 sm:py-4 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h1 className="text-base font-semibold text-[#F8FAFC]">
-              {lang === "uz" ? "O'yinlarim" : "My Games"}
-              <span className="ml-2 text-xs font-mono font-normal text-[#94A3B8]">
-                ({totalCount})
-              </span>
-            </h1>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenImport}
-            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-[#F1F5F9] text-xs font-medium cursor-pointer"
-          >
-            <Upload className="w-3.5 h-3.5 text-[#10B981]" />
-            <span>{lang === "uz" ? "PGN / FEN yuklash" : "Import PGN / FEN"}</span>
+    <main className="analysis-scroll">
+      <div className="library-workspace">
+        <header className="library-heading">
+          <h1>{tr("O‘yinlarim", "My games")}</h1>
+          <button type="button" className="play-action" onClick={onOpenImport}>
+            <Upload aria-hidden="true" />{tr("Partiya yuklash", "Import game")}
           </button>
-        </div>
+        </header>
 
-        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-lg border border-[#232B38] bg-[#0F131A]">
-          {(
-            [
-              ["saved", lang === "uz" ? `Saqlangan (${totalCount})` : `Saved (${totalCount})`],
-              ["chesscom", "Chess.com"],
-              ["lichess", "Lichess"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setSourceTab(key)}
-              className={`h-9 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
-                sourceTab === key
-                  ? "bg-[#10B981] text-[#052E16]"
-                  : "text-[#CBD5E1] hover:bg-[#18202D] hover:text-[#F8FAFC]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {sourceTab === "chesscom" || sourceTab === "lichess" ? (
-          <ExternalGamesBrowser
-            source={sourceTab}
-            lang={lang}
-            onAnalyzeGame={onAnalyzeExternalGame}
-            onOpenBoard={onOpenExternalBoard}
-          />
-        ) : (
-        <>
-
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                lang === "uz"
-                  ? "Nom, o'yinchi, ochilish yoki izoh bo'yicha qidirish..."
-                  : "Search by title, player, opening, or notes..."
-              }
-              className="w-full h-9 pl-9 pr-3 rounded-md border border-[#232B38] bg-[#12161E] text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-            />
-          </div>
-
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value as SortKey)}
-            className="h-9 px-3 rounded-md border border-[#232B38] bg-[#12161E] text-xs text-[#E2E8F0] focus:outline-none focus:border-[#10B981] cursor-pointer"
-          >
-            <option value="opened">{lang === "uz" ? "Oxirgi ochilgan" : "Recently opened"}</option>
-            <option value="updated">{lang === "uz" ? "Oxirgi yangilangan" : "Recently updated"}</option>
-            <option value="created">{lang === "uz" ? "Eng yangi" : "Newest"}</option>
-            <option value="accuracy">{lang === "uz" ? "Aniqlik bo'yicha" : "By accuracy"}</option>
-          </select>
-        </div>
-
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {filters.map((f) => (
-            <button
-              key={f.key}
-              type="button"
-              onClick={() => setFilter(f.key)}
-              className={`h-8 px-3 rounded-md border text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                filter === f.key
-                  ? "border-[#10B981]/60 bg-[#10B981]/15 text-[#34D399]"
-                  : "border-[#232B38] bg-[#12161E] text-[#94A3B8] hover:text-[#E2E8F0]"
-              }`}
-            >
-              {lang === "uz" ? f.uz : f.en}
-            </button>
-          ))}
-        </div>
-
-        {lastDeleted && filter !== "trash" && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-[#2A3447] bg-[#151B25] text-xs">
-            <span className="text-[#CBD5E1] truncate">
-              {lang === "uz" ? `"${lastDeleted.title}" savatga o'tkazildi.` : `"${lastDeleted.title}" moved to Trash.`}
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleRestore(lastDeleted.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#10B981]/15 border border-[#10B981]/40 text-[#34D399] font-semibold shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>{lang === "uz" ? "Qaytarish" : "Undo"}</span>
-            </button>
-          </div>
-        )}
-
-        {error && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 text-xs text-[#FCA5A5]">
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => void loadPage(undefined, false)}
-              className="px-2 py-1 rounded border border-[#EF4444]/40 hover:bg-[#EF4444]/20 cursor-pointer"
-            >
-              {lang === "uz" ? "Qayta urinish" : "Retry"}
-            </button>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {Array.from({ length: 4 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-[104px] rounded-lg border border-[#1E2532] bg-[#12161E] p-3 animate-pulse flex gap-3"
-              >
-                <div className="w-16 h-16 rounded bg-[#1A2230] shrink-0" />
-                <div className="flex-1 space-y-2 py-1">
-                  <div className="h-3.5 w-2/3 rounded bg-[#1A2230]" />
-                  <div className="h-3 w-1/2 rounded bg-[#171E2B]" />
-                  <div className="h-3 w-1/3 rounded bg-[#171E2B]" />
-                </div>
-              </div>
+        <nav className="library-sources" aria-label={tr("Partiyalar manbasi", "Game sources")}>
+          {([["saved", tr("Saqlangan", "Saved")], ["chesscom", "Chess.com"], ["lichess", "Lichess"]] as const)
+            .map(([key, label]) => (
+              <button key={key} type="button" aria-pressed={sourceTab === key} onClick={() => {
+                if (key !== "saved") {
+                  openRequest.current?.abort();
+                  openRequest.current = null;
+                  setOpeningId(null);
+                }
+                setSourceTab(key);
+              }}>{label}</button>
             ))}
-          </div>
-        ) : items.length === 0 ? (
-          <div className="rounded-xl border border-[#232B38] bg-[#12161E] py-12 px-4 text-center space-y-2.5">
-            <FolderOpen className="w-8 h-8 text-[#475569] mx-auto" />
-            <div className="text-sm font-medium text-[#E2E8F0]">
-              {filter === "trash"
-                ? lang === "uz"
-                  ? "Savat bo'sh"
-                  : "Trash is empty"
-                : lang === "uz"
-                  ? "Hali saqlangan o'yinlar yo'q"
-                  : "No saved games yet"}
-            </div>
-            <p className="text-xs text-[#94A3B8] max-w-xs mx-auto leading-relaxed">
-              {lang === "uz"
-                ? "O'ynagan yoki tahlil qilgan har bir o'yiningiz avtomatik ravishda shu yerda saqlanadi."
-                : "Every game you play or review is saved automatically right here."}
-            </p>
-          </div>
+        </nav>
+
+        {sourceTab !== "saved" ? (
+          <ExternalGamesBrowser key={sourceTab} source={sourceTab} lang={lang}
+            onAnalyzeGame={onAnalyzeExternalGame} onOpenBoard={onOpenExternalBoard} />
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {items.map((item) => {
-              const isSelected = activeGameId === item.id;
-              const moveCount = Math.ceil(item.plyCount / 2);
-              const dateText =
-                item.gameDate || new Date(item.updatedAt).toLocaleDateString();
+          <>
+            <section className="library-controls" aria-label={tr("Partiyalarni qidirish va saralash", "Find and sort games")}>
+              <div className="library-search">
+                <Search aria-hidden="true" />
+                <input type="search" className="play-input" value={search} maxLength={160}
+                  onChange={(event) => setSearch(event.target.value)}
+                  aria-label={tr("Partiya qidirish", "Search games")}
+                  placeholder={tr("Partiya nomi, o‘yinchi yoki ochilish", "Game title, player or opening")} />
+                {search && <button type="button" className="analysis-button" onClick={() => { setSearch(""); setDebouncedSearch(""); }}
+                  aria-label={tr("Qidiruvni tozalash", "Clear search")}><X aria-hidden="true" /></button>}
+              </div>
+              <div className="library-select">
+                <span>{tr("Filtr", "Filter")}</span>
+                <CustomSelect<FilterKey>
+                  ariaLabel={tr("Filtr", "Filter")}
+                  value={filter}
+                  onChange={(next) => setFilter(next)}
+                  options={filters.map((item) => ({ value: item.key, label: lang === "uz" ? item.uz : item.en }))}
+                />
+              </div>
+              <div className="library-select">
+                <span>{tr("Saralash", "Sort")}</span>
+                <CustomSelect<SortKey>
+                  ariaLabel={tr("Saralash", "Sort")}
+                  value={sort}
+                  onChange={(next) => setSort(next)}
+                  align="right"
+                  options={[
+                    { value: "opened", label: tr("Oxirgi ochilgan", "Recently opened") },
+                    { value: "updated", label: tr("Oxirgi yangilangan", "Recently updated") },
+                    { value: "created", label: tr("Eng yangi", "Newest") },
+                    { value: "accuracy", label: tr("Aniqlik bo‘yicha", "By accuracy") },
+                  ]}
+                />
+              </div>
+            </section>
 
-              return (
-                <article
-                  key={item.id}
-                  className={`rounded-lg border p-3 flex gap-3 transition-colors ${
-                    isSelected
-                      ? "border-[#10B981]/50 bg-[#141C24]"
-                      : "border-[#232B38] bg-[#12161E] hover:border-[#2F3B4E]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => filter !== "trash" && void handleOpen(item.id)}
-                    className="cursor-pointer shrink-0 self-center"
-                    aria-label={item.title}
-                  >
-                    <MiniBoardSVG fen={item.previewFen} size={68} />
-                  </button>
+            {lastDeleted && filter !== "trash" && (
+              <div className="library-notice" role="status">
+                <span>{tr(`«${lastDeleted.title}» savatga o‘tkazildi.`, `“${lastDeleted.title}” moved to Trash.`)}</span>
+                <button type="button" className="analysis-button" disabled={!!mutatingId} onClick={() => void handleRestore(lastDeleted.id)}>
+                  <RotateCcw aria-hidden="true" /> {tr("Qaytarish", "Undo")}
+                </button>
+              </div>
+            )}
 
-                  <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-                    <div className="flex items-start justify-between gap-1.5">
-                      {renamingId === item.id ? (
-                        <div className="flex items-center gap-1 flex-1 min-w-0">
-                          <input
-                            type="text"
-                            value={renameText}
-                            onChange={(e) => setRenameText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") void handleSaveRename(item.id);
-                              if (e.key === "Escape") setRenamingId(null);
-                            }}
-                            className="flex-1 min-w-0 h-7 px-2 rounded border border-[#10B981] bg-[#0B0E13] text-xs text-[#F8FAFC]"
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleSaveRename(item.id)}
-                            className="h-7 w-7 flex items-center justify-center rounded bg-[#10B981] text-[#052E16] cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
+            {error && (
+              <div className="library-notice play-error" role="alert">
+                <span>{error}</span>
+                <button type="button" className="analysis-button" onClick={() => void loadPage()}>
+                  {tr("Yangilash", "Refresh")}
+                </button>
+              </div>
+            )}
+
+            <p className="library-count" role="status">
+              {loading ? tr("Yuklanmoqda…", "Loading…") : !userId ? tr("Saqlangan partiyalar", "Saved games")
+                : tr(`${totalCount} ta partiya`, `${totalCount} ${totalCount === 1 ? "game" : "games"}`)}
+            </p>
+
+            {loading ? (
+              <div className="library-list" aria-hidden="true">
+                {[0, 1, 2].map((key) => <div className="library-placeholder" key={key} />)}
+              </div>
+            ) : items.length === 0 ? (
+              <section className="library-empty">
+                <FolderOpen aria-hidden="true" />
+                <h2>{error ? tr("Partiyalarni yuklab bo‘lmadi", "Could not load games")
+                  : search.trim() ? tr("Qidiruv bo‘yicha partiya topilmadi", "No matching games")
+                  : filter === "trash" ? tr("Savat bo‘sh", "Trash is empty")
+                  : hasQuery ? tr("Bu filtrda partiya yo‘q", "No games in this filter")
+                  : tr("Hali saqlangan partiya yo‘q", "No saved games yet")}</h2>
+                {!error && (hasQuery
+                  ? <button type="button" className="analysis-button" onClick={resetQuery}>{tr("Barcha partiyalarni ko‘rish", "Show all games")}</button>
+                  : <button type="button" className="play-action" onClick={onOpenImport}><Upload aria-hidden="true" />{tr("Partiya yuklash", "Import game")}</button>)}
+              </section>
+            ) : (
+              <div className="library-list">
+                {items.map((item) => {
+                  const inTrash = filter === "trash";
+                  const opening = openingId === item.id;
+                  const changing = mutatingId === item.id;
+                  const date = item.gameDate || new Date(item.updatedAt).toLocaleDateString(lang === "uz" ? "uz-UZ" : "en");
+                  const players = [item.whitePlayer, item.blackPlayer].filter(Boolean).join(" — ");
+                  const status = item.analysisStatus === "complete" ? tr("Tahlil qilingan", "Reviewed")
+                    : item.analysisStatus === "partial" ? tr("Qisman tahlil qilingan", "Partially reviewed")
+                    : tr("Tahlil qilinmagan", "Not reviewed");
+                  return (
+                    <article key={item.id} className="library-game" data-active={activeGameId === item.id}>
+                      <div className="library-preview"><MiniBoardSVG fen={item.previewFen} size={76} flipped={item.boardOrientation === "b"} /></div>
+                      <div className="library-game-info">
+                        {renamingId === item.id ? (
+                          <form className="library-rename" onSubmit={(event) => { event.preventDefault(); void handleSaveRename(item.id); }}>
+                            <input className="play-input" value={renameText} maxLength={120} autoFocus required
+                              aria-label={tr("Partiya nomi", "Game title")} onChange={(event) => setRenameText(event.target.value)}
+                              onKeyDown={(event) => { if (event.key === "Escape") setRenamingId(null); }} />
+                            <button type="submit" className="analysis-button" disabled={changing}
+                              aria-label={tr("Nomni saqlash", "Save title")}><Check aria-hidden="true" /></button>
+                          </form>
+                        ) : <h2>{item.title}</h2>}
+                        {players && players !== item.title && <p className="library-players">{players}</p>}
+                        <p className="library-game-meta">
+                          {[item.openingName, date, tr(`${Math.ceil(item.plyCount / 2)} yurish`, `${Math.ceil(item.plyCount / 2)} moves`)].filter(Boolean).join(" · ")}
+                        </p>
+                        <div className="library-badges">
+                          {item.result && item.result !== "*" && <span className="library-result">{item.result}</span>}
+                          <span data-status={item.analysisStatus}>{status}</span>
+                          {item.isFavorite && <Star className="library-star" aria-label={tr("Sevimli", "Favorite")} />}
                         </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => filter !== "trash" && void handleOpen(item.id)}
-                          className="text-left text-xs font-semibold text-[#F8FAFC] hover:text-[#34D399] truncate cursor-pointer"
-                        >
-                          {item.title}
-                        </button>
-                      )}
-
-                      <span className="px-1.5 py-0.5 rounded bg-[#1A2230] font-mono text-[10px] font-semibold text-[#E2E8F0] shrink-0">
-                        {item.result}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#94A3B8]">
-                      <span className="truncate">
-                        {item.openingName ? `${item.openingName} • ` : ""}
-                        {moveCount} {lang === "uz" ? "yurish" : "moves"} • {dateText}
-                      </span>
-                      {item.analysisStatus === "complete" ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[#10B981]/15 border border-[#10B981]/35 text-[10px] font-medium text-[#34D399] whitespace-nowrap">
-                          {lang === "uz" ? "Tahlil qilingan" : "Reviewed"}
-                          {item.whiteAccuracy !== undefined ? ` • ${item.whiteAccuracy.toFixed(0)}%` : ""}
-                        </span>
-                      ) : item.analysisStatus === "partial" ? (
-                        <span className="px-1.5 py-0.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/35 text-[10px] font-medium text-[#FBBF24] whitespace-nowrap">
-                          {lang === "uz" ? "Qisman" : "Partial"} {item.analyzedPlies}/{item.plyCount}
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-[#1B2230] text-[10px] text-[#94A3B8] whitespace-nowrap">
-                          {lang === "uz" ? "Tahlil qilinmagan" : "Not reviewed"}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-end gap-1 pt-0.5">
-                        {filter === "trash" ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleRestore(item.id)}
-                            className="inline-flex items-center gap-1 h-7 px-2.5 rounded border border-[#10B981]/40 bg-[#10B981]/15 text-[11px] font-semibold text-[#34D399] cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>{lang === "uz" ? "Tiklash" : "Restore"}</span>
+                      </div>
+                      <div className="library-game-actions">
+                        {inTrash ? (
+                          <button type="button" className="analysis-button" disabled={changing} onClick={() => void handleRestore(item.id)}>
+                            <RotateCcw aria-hidden="true" />{tr("Tiklash", "Restore")}
                           </button>
                         ) : (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => void handleToggleFavorite(item)}
-                              className={`h-7 w-7 flex items-center justify-center rounded border cursor-pointer ${
-                                item.isFavorite
-                                  ? "border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#FBBF24]"
-                                  : "border-[#252E3E] bg-[#151B25] text-[#64748B] hover:text-[#CBD5E1]"
-                              }`}
-                              title={lang === "uz" ? "Sevimlilar" : "Favorite"}
-                            >
-                              <Star className="w-3.5 h-3.5" fill={item.isFavorite ? "currentColor" : "none"} />
+                            <button type="button" className="play-action" disabled={!!openingId || changing}
+                              onClick={() => void handleOpen(item.id)}>
+                              {opening ? tr("Ochilmoqda…", "Opening…") : tr("Tahlilga ochish", "Open analysis")}
+                              <ArrowUpRight aria-hidden="true" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRenamingId(item.id);
-                                setRenameText(item.title);
-                              }}
-                              className="h-7 w-7 flex items-center justify-center rounded border border-[#252E3E] bg-[#151B25] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
-                              title={lang === "uz" ? "Nomini o'zgartirish" : "Rename"}
-                            >
-                              <Pencil className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleExportPGN(item)}
-                              className="h-7 w-7 flex items-center justify-center rounded border border-[#252E3E] bg-[#151B25] text-[#94A3B8] hover:text-[#F8FAFC] cursor-pointer"
-                              title={lang === "uz" ? "PGN yuklab olish" : "Export PGN"}
-                            >
-                              <Download className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(item)}
-                              className="h-7 w-7 flex items-center justify-center rounded border border-[#252E3E] bg-[#151B25] text-[#94A3B8] hover:text-[#FCA5A5] cursor-pointer"
-                              title={lang === "uz" ? "O'chirish" : "Delete"}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={openingId === item.id}
-                              onClick={() => void handleOpen(item.id)}
-                              className="inline-flex items-center gap-1 h-7 px-2 rounded bg-[#10B981] hover:bg-[#059669] text-[#052E16] text-[11px] font-semibold cursor-pointer"
-                            >
-                              <Play className="w-3 h-3" />
-                              <span>{lang === "uz" ? "Ochish" : "Open"}</span>
-                            </button>
+                            <details className="library-more">
+                              <summary className="analysis-button" aria-label={tr(`«${item.title}» amallari`, `Actions for ${item.title}`)}>
+                                <Ellipsis aria-hidden="true" />
+                              </summary>
+                              <div className="library-menu" onClick={(event) => {
+                                if ((event.target as Element).closest("button")) event.currentTarget.closest("details")?.removeAttribute("open");
+                              }}>
+                                <button type="button" disabled={changing} onClick={() => void handleToggleFavorite(item)}>
+                                  <Star aria-hidden="true" />{item.isFavorite ? tr("Sevimlilardan olish", "Remove favorite") : tr("Sevimlilarga qo‘shish", "Add favorite")}
+                                </button>
+                                <button type="button" disabled={changing} onClick={() => { setRenamingId(item.id); setRenameText(item.title); }}>
+                                  <Pencil aria-hidden="true" />{tr("Nomini o‘zgartirish", "Rename")}
+                                </button>
+                                <button type="button" onClick={() => void handleExportPGN(item)}>
+                                  <Download aria-hidden="true" />{tr("PGN yuklab olish", "Export PGN")}
+                                </button>
+                                <button type="button" disabled={changing} onClick={() => void handleDelete(item)}>
+                                  <Trash2 aria-hidden="true" />{tr("Savatga o‘tkazish", "Move to Trash")}
+                                </button>
+                              </div>
+                            </details>
                           </>
                         )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
 
-        {hasMore && (
-          <div className="pt-2 flex justify-center">
-            <button
-              type="button"
-              disabled={loadingMore}
-              onClick={() => void loadPage(nextCursor, true)}
-              className="h-9 px-5 rounded-md border border-[#252E3E] bg-[#151B25] hover:bg-[#1C2432] text-xs font-medium text-[#E2E8F0] cursor-pointer"
-            >
-              {loadingMore
-                ? lang === "uz"
-                  ? "Yuklanmoqda..."
-                  : "Loading..."
-                : lang === "uz"
-                  ? "Yana yuklash"
-                  : "Load more"}
-            </button>
-          </div>
-        )}
-        </>
+            {hasMore && nextCursor && !loading && (
+              <button type="button" className="analysis-button library-load" disabled={loadingMore}
+                onClick={() => void loadPage(nextCursor)}>
+                {loadingMore ? tr("Yuklanmoqda…", "Loading…") : tr("Yana yuklash", "Load more")}
+              </button>
+            )}
+          </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

@@ -17,16 +17,16 @@ import { getStoredSessionToken } from "./libraryApi";
 function getApiBase(): string {
   const configured = process.env.NEXT_PUBLIC_API_BASE;
   if (configured) {
-    return configured.replace(/\/+$/, "");
+    return configured.replace(/\/+$/, "").replace(/\/api\/v1$/, "");
   }
   if (typeof window !== "undefined") {
     const { hostname, port } = window.location;
     if ((hostname === "localhost" || hostname === "127.0.0.1") && port === "3000") {
-      return "http://127.0.0.1:8080";
+      return "https://chess-jp6q.onrender.com";
     }
     return "";
   }
-  return "http://127.0.0.1:8080";
+  return "https://chess-jp6q.onrender.com";
 }
 
 export function getWebSocketURL(): string {
@@ -87,11 +87,12 @@ export async function requestFullReview(payload: {
   pgn: string;
   depth?: number;
   multiPv?: number;
-}): Promise<ReviewResponse> {
+}, signal?: AbortSignal): Promise<ReviewResponse> {
   const res = await fetch(`${getApiBase()}/api/v1/review`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -221,7 +222,8 @@ export async function fetchExternalGamesPage(
   source: "lichess" | "chesscom",
   username: string,
   max = 50,
-  cursor = ""
+  cursor = "",
+  signal?: AbortSignal
 ): Promise<ImportedGamesPage> {
   const params = new URLSearchParams({
     username: username.trim(),
@@ -232,6 +234,7 @@ export async function fetchExternalGamesPage(
   }
   const res = await fetch(`${getApiBase()}/api/v1/import/${source}?${params.toString()}`, {
     cache: "no-store",
+    signal,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));

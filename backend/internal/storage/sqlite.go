@@ -351,23 +351,43 @@ func (s *Store) RegisterLocalUser(ctx context.Context, username, password, displ
 
 	startElo := DefaultRegisteredElo
 
-	if strings.TrimSpace(upgradeGuestID) != "" {
-		var prov string
-		err := s.readDB.QueryRowContext(ctx, s.rebind(`SELECT auth_provider FROM users WHERE id = ?`), upgradeGuestID).Scan(&prov)
-		if err == nil && prov == "guest" {
-			if _, updErr := s.db.ExecContext(ctx,
-				s.rebind(`UPDATE users SET auth_provider = 'local', username = ?, display_name = ?, password_hash = ?, elo = COALESCE(elo, ?), updated_at = ? WHERE id = ?`),
-				normUser, name, hash, startElo, now, upgradeGuestID,
-			); updErr != nil {
-				return nil, updErr
-			}
-			s.invalidateUserSessions(upgradeGuestID)
-			u, getErr := s.GetUserByID(ctx, upgradeGuestID)
-			if getErr != nil {
-				return nil, getErr
-			}
-			return s.issueSession(ctx, *u)
+	if upgradeGuestID != "" {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, err
 		}
+		defer tx.Rollback()
+		result, err := tx.ExecContext(ctx, s.rebind(`
+			UPDATE users SET auth_provider = 'local', account_status = 'active',
+				username = ?, display_name = ?, password_hash = ?, elo = COALESCE(elo, ?), updated_at = ?
+			WHERE id = ? AND auth_provider = 'guest'
+		`), normUser, name, hash, startElo, now, upgradeGuestID)
+		if err != nil {
+			message := strings.ToLower(err.Error())
+			if strings.Contains(message, "unique") || strings.Contains(message, "duplicate key") {
+				return nil, ErrUsernameTaken
+			}
+			return nil, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if count != 1 {
+			return nil, ErrForbidden
+		}
+		if _, err := tx.ExecContext(ctx, s.rebind(`DELETE FROM sessions WHERE user_id = ?`), upgradeGuestID); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		s.invalidateUserSessions(upgradeGuestID)
+		u, err := s.GetUserByID(ctx, upgradeGuestID)
+		if err != nil {
+			return nil, err
+		}
+		return s.issueSession(ctx, *u)
 	}
 
 	u := User{

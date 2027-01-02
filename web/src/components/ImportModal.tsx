@@ -5,6 +5,7 @@ import { BarChart3, Download, Globe, Loader2, X } from "lucide-react";
 import { fetchExternalGamesPage } from "@/lib/api";
 import { DICTIONARY, PRESET_ITEMS } from "@/lib/i18n";
 import type { ImportedGame, Language } from "@/lib/types";
+import { CustomSelect } from "./CustomSelect";
 
 interface ImportModalProps {
   open: boolean;
@@ -246,20 +247,22 @@ export function ImportModal({
           {tab === "external" && (
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
-                <select
-                  aria-label="Platform"
+                <CustomSelect<"chesscom" | "lichess">
+                  ariaLabel="Platform"
+                  size="compact"
                   value={source}
-                  onChange={(e) => {
-                    setSource(e.target.value as "chesscom" | "lichess");
+                  className="sm:w-[144px] shrink-0"
+                  onChange={(next) => {
+                    setSource(next);
                     setExternalGames([]);
                     setHasMoreExt(false);
                     setNextCursorExt("");
                   }}
-                  className="min-h-[40px] rounded-md border border-[#252E3E] bg-[#0D1017] px-2.5 py-2 text-xs text-[#F1F5F9]"
-                >
-                  <option value="chesscom">Chess.com</option>
-                  <option value="lichess">Lichess</option>
-                </select>
+                  options={[
+                    { value: "chesscom", label: "Chess.com" },
+                    { value: "lichess", label: "Lichess" },
+                  ]}
+                />
                 <input
                   type="text"
                   value={username}

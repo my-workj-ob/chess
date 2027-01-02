@@ -26,11 +26,11 @@ import (
 )
 
 type Server struct {
-	cfg            config.Config
-	service        *analysis.Service
-	store          *storage.Store
-	rooms          *game.Manager
-	metrics        *metrics.Collector
+	cfg              config.Config
+	service          *analysis.Service
+	store            *storage.Store
+	rooms            *game.Manager
+	metrics          *metrics.Collector
 	limiter          *RateLimiter
 	authLimiter      *RateLimiter
 	adminLimiter     *RateLimiter
@@ -40,11 +40,11 @@ type Server struct {
 	frontendProxy    *httputil.ReverseProxy
 	telegramStatus   func() string
 	telegramNotifier func(ctx context.Context, chatID int64, whiteName, blackName string, whiteAcc, blackAcc float64, blunders, brilliants int, gameID string)
-	cleanupStop    chan struct{}
-	cleanupOnce    sync.Once
-	wsMu           sync.Mutex
-	wsTotal        int
-	wsPerIP        map[string]int
+	cleanupStop      chan struct{}
+	cleanupOnce      sync.Once
+	wsMu             sync.Mutex
+	wsTotal          int
+	wsPerIP          map[string]int
 }
 
 type wsInboundMessage struct {
@@ -169,6 +169,8 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/v1/review/stream", s.handleReviewStream)
 	s.mux.HandleFunc("POST /api/v1/telegram/auth", s.handleTelegramAuth)
 	s.mux.HandleFunc("GET /api/v1/auth/me", s.handleAuthMe)
+	s.mux.HandleFunc("GET /api/v1/preferences", s.handlePreferences)
+	s.mux.HandleFunc("PATCH /api/v1/preferences", s.handlePreferences)
 	s.mux.HandleFunc("POST /api/v1/auth/guest", s.handleAuthGuest)
 	s.mux.HandleFunc("POST /api/v1/auth/register", s.handleAuthRegister)
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)

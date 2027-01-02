@@ -1,20 +1,7 @@
 import type { Metadata, Viewport } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
 import Script from "next/script";
 import { TelegramBridge } from "@/components/TelegramBridge";
 import "./globals.css";
-
-const inter = Inter({
-  subsets: ["latin"],
-  variable: "--font-inter",
-  display: "swap",
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ["latin"],
-  variable: "--font-mono",
-  display: "swap",
-});
 
 const SITE_URL = "https://mirachess.online";
 
@@ -160,7 +147,7 @@ const JSON_LD = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="uz" className={`${inter.variable} ${jetbrainsMono.variable}`}>
+    <html lang="uz">
       <body className="min-h-screen bg-[#0B0E13] text-[#E2E8F0]">
         <script
           type="application/ld+json"

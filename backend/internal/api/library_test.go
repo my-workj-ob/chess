@@ -91,6 +91,24 @@ func TestLibraryHTTPAuthIsolationDuplicateConflictAndRestore(t *testing.T) {
 	var created storage.GameRecord
 	_ = json.Unmarshal(createRes.Body.Bytes(), &created)
 
+	for _, search := range []struct {
+		query string
+		want  int
+	}{
+		{"opponent+alice", 1},
+		{"opponent+missing", 0},
+		{"%25", 0},
+		{"_", 0},
+	} {
+		t.Run("search "+search.query, func(t *testing.T) {
+			rec := doReq("GET", "/api/v1/library/games?search="+search.query, authA.Token, nil, nil)
+			var list storage.ListGamesResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || list.TotalCount != search.want {
+				t.Fatalf("search returned %d games, want %d (status %d): %s", list.TotalCount, search.want, rec.Code, rec.Body.String())
+			}
+		})
+	}
+
 	repeatRes := doReq("POST", "/api/v1/library/games", authA.Token, map[string]any{
 		"title":              "Alice Opening Study",
 		"contentFingerprint": "fp-alice-1",

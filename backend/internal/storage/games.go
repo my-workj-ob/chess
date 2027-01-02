@@ -384,9 +384,15 @@ func (s *Store) ListGames(ctx context.Context, q ListGamesQuery) (*ListGamesResu
 		where = append(where, "source = 'live'")
 	}
 
-	if search := strings.TrimSpace(q.Search); search != "" {
-		like := "%" + strings.ToLower(search) + "%"
-		where = append(where, "(LOWER(title) LIKE ? OR LOWER(white_player) LIKE ? OR LOWER(black_player) LIKE ? OR LOWER(opening_name) LIKE ? OR LOWER(eco_code) LIKE ? OR LOWER(user_notes) LIKE ?)")
+	terms := strings.Fields(strings.ToLower(truncateRunes(q.Search, 160)))
+	escape := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+	for _, term := range terms {
+		like := "%" + escape.Replace(term) + "%"
+		where = append(where, `(
+			LOWER(title) LIKE ? ESCAPE '!' OR LOWER(white_player) LIKE ? ESCAPE '!' OR
+			LOWER(black_player) LIKE ? ESCAPE '!' OR LOWER(opening_name) LIKE ? ESCAPE '!' OR
+			LOWER(eco_code) LIKE ? ESCAPE '!' OR LOWER(user_notes) LIKE ? ESCAPE '!'
+		)`)
 		args = append(args, like, like, like, like, like, like)
 	}
 

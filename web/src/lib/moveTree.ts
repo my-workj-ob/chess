@@ -439,6 +439,7 @@ export function importPGNToTree(pgn: string): {
       i = end + 1;
       continue;
     }
+    if (ch === "}") return { ok: false, error: "invalidPgn" };
     let j = i;
     while (j < movetext.length && !/[\s(){}]/.test(movetext[j])) {
       j += 1;

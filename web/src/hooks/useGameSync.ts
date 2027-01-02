@@ -17,6 +17,7 @@ import {
 } from "@/lib/libraryApi";
 import { getTelegramDisplayName } from "@/components/TelegramBridge";
 import { authenticateTelegram } from "@/lib/api";
+import { startAccountWithGuestPreferences } from "@/hooks/usePreferences";
 import { setStoredSessionToken } from "@/lib/libraryApi";
 
 export type SaveSyncStatus =
@@ -158,7 +159,8 @@ export function useGameSync() {
           }
         }
 
-        const existing = await fetchCurrentUser().catch(() => null);
+        const existing = await fetchCurrentUser();
+        if (cancelled) return;
         if (!cancelled && existing?.user) {
           setUser(existing.user);
           setLimits(existing.limits);
@@ -418,6 +420,7 @@ export function useGameSync() {
   const handleRegister = useCallback(
     async (username: string, password: string, displayName?: string) => {
       const resp = await registerAccount({ username, password, displayName });
+      startAccountWithGuestPreferences(resp.user.id);
       setUser(resp.user);
       setLimits(resp.limits);
       setSyncStatus("idle");
@@ -437,9 +440,13 @@ export function useGameSync() {
 
   const handleLogout = useCallback(async () => {
     await logoutAccount();
-    const guest = await createGuestSession("");
-    setUser(guest.user);
-    setLimits(guest.limits);
+    setUser(null);
+    setLimits(null);
+    const guest = await createGuestSession("").catch(() => null);
+    if (guest) {
+      setUser(guest.user);
+      setLimits(guest.limits);
+    }
     setConflictServerGame(null);
     setSyncStatus("idle");
   }, []);

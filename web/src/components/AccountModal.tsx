@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { LogOut, ShieldCheck, User as UserIcon, X } from "lucide-react";
-import type { AuthUser } from "@/lib/libraryApi";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Eye, EyeOff, LogOut, User, X } from "lucide-react";
+import { AuthRequestError, type AuthUser } from "@/lib/libraryApi";
 import type { Language } from "@/lib/types";
 
 interface AccountModalProps {
   open: boolean;
+  ready: boolean;
   lang: Language;
   user: AuthUser | null;
   onClose: () => void;
@@ -15,229 +16,154 @@ interface AccountModalProps {
   onLogout: () => Promise<void>;
 }
 
-export function AccountModal({
-  open,
-  lang,
-  user,
-  onClose,
-  onRegister,
-  onLogin,
-  onLogout,
-}: AccountModalProps) {
-  const [tab, setTab] = useState<"login" | "register">("register");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [displayName, setDisplayName] = useState("");
+function authError(error: unknown, lang: Language) {
+  const uz = lang === "uz";
+  if (error instanceof AuthRequestError) {
+    switch (error.status) {
+      case 400: return uz ? "Login va parol talablarini tekshiring." : "Check the username and password requirements.";
+      case 401: return uz ? "Login yoki parol xato." : "Incorrect username or password.";
+      case 403: return uz ? "Hisobga kirish cheklangan." : "Access to this account is restricted.";
+      case 409: return uz ? "Bu login band. Boshqasini tanlang." : "That username is taken. Choose another.";
+      case 429: return uz ? "Urinishlar ko‘payib ketdi. Birozdan keyin qayta urinib ko‘ring." : "Too many attempts. Try again shortly.";
+    }
+  }
+  return uz ? "Amal bajarilmadi. Ulanishni tekshirib, qayta urinib ko‘ring." : "The request failed. Check your connection and try again.";
+}
+
+export function AccountModal({ open, ready, lang, user, onClose, onRegister, onLogin, onLogout }: AccountModalProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [register, setRegister] = useState(false);
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const uz = lang === "uz";
+  const signedIn = user && user.authProvider !== "guest";
 
   useEffect(() => {
-    if (!open) {
-      return;
-    }
-    setError(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    const element = dialog.current;
+    if (open && element && !element.open) element.showModal();
+    if (!open && element?.open) element.close();
+  }, [open]);
 
-  if (!open) {
-    return null;
+  if (!open) return null;
+
+  function dismiss() {
+    if (busy) return;
+    setError("");
+    setVisible(false);
+    onClose();
   }
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ready || busy) return;
+    const form = new FormData(event.currentTarget);
+    const username = String(form.get("username") ?? "").trim();
+    const password = String(form.get("password") ?? "");
+    const displayName = String(form.get("displayName") ?? "").trim();
+    if (register && !/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
+      setError(uz ? "Login 3–32 belgidan iborat bo‘lsin. Lotin harfi, raqam, nuqta, chiziqcha yoki pastki chiziq ishlating." : "Use 3–32 letters, digits, dots, hyphens, or underscores.");
+      return;
+    }
+    if (register && (new TextEncoder().encode(password).length < 6 || new TextEncoder().encode(password).length > 128)) {
+      setError(uz ? "Parol uzunligi ruxsat etilgan chegaradan tashqarida." : "The password is outside the supported length.");
+      return;
+    }
+    if (register && password !== form.get("confirmPassword")) {
+      setError(uz ? "Parollar bir xil emas." : "The passwords do not match.");
+      return;
+    }
+
     setBusy(true);
-    setError(null);
+    setError("");
     try {
-      if (tab === "register") {
-        await onRegister(username.trim(), password, displayName.trim() || undefined);
-      } else {
-        await onLogin(username.trim(), password);
-      }
-      setUsername("");
-      setPassword("");
-      setDisplayName("");
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : lang === "uz" ? "Xatolik yuz berdi" : "Action failed");
+      if (register) await onRegister(username, password, displayName || undefined);
+      else await onLogin(username, password);
+      dismiss();
+    } catch (caught) {
+      setError(authError(caught, lang));
     } finally {
       setBusy(false);
     }
-  };
+  }
 
-  const isGuest = !user || user.authProvider === "guest";
+  async function signOut() {
+    setBusy(true);
+    setError("");
+    try {
+      await onLogout();
+      dismiss();
+    } catch (caught) {
+      setError(authError(caught, lang));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const action = register ? (uz ? "Hisob ochish" : "Create account") : (uz ? "Kirish" : "Sign in");
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-      className="fixed inset-0 z-50 bg-[#07090D]/75 flex items-center justify-center p-4"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-xl border border-[#252E3E] bg-[#12161E] p-4 space-y-4 shadow-2xl"
-      >
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <UserIcon className="w-4 h-4 text-[#10B981]" />
-            <h2 className="text-sm font-semibold text-[#F8FAFC]">
-              {lang === "uz" ? "Shaxsiy hisob" : "Account"}
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-[#94A3B8] hover:bg-[#1C2432] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <dialog ref={dialog} className="account-dialog" aria-labelledby="account-title"
+      onCancel={(event) => { event.preventDefault(); dismiss(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
+      <div className="account-content">
+        <header className="account-heading">
+          <span className="play-icon"><User aria-hidden="true" /></span>
+          <h2 id="account-title">{signedIn ? (uz ? "Shaxsiy hisob" : "Your account") : (uz ? "MiraChess hisobi" : "MiraChess account")}</h2>
+          <button type="button" className="analysis-button" onClick={dismiss} disabled={busy}
+            aria-label={uz ? "Hisob oynasini yopish" : "Close account window"}><X aria-hidden="true" /></button>
+        </header>
 
-        {user && (
-          <div className="rounded-lg border border-[#1F2735] bg-[#0F131A] p-3 flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <div className="text-xs font-semibold text-[#F8FAFC] truncate">{user.displayName}</div>
-                {typeof user.elo === "number" && (
-                  <span className="px-1.5 py-0.2 rounded bg-[#10B981]/15 border border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#34D399] shrink-0">
-                    {user.elo} Elo
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-[#94A3B8] flex items-center gap-1.5 mt-0.5">
-                <ShieldCheck className="w-3 h-3 text-[#10B981] shrink-0" />
-                <span>
-                  {user.authProvider === "telegram"
-                    ? "Telegram"
-                    : user.authProvider === "local"
-                      ? `@${user.username}`
-                      : lang === "uz"
-                        ? "Vaqtinchalik mehmon"
-                        : "Guest session"}
-                </span>
-                {typeof user.elo === "number" && (
-                  <span className="font-mono text-[10px] text-[#64748B]">
-                    • {user.wins ?? 0}G / {user.draws ?? 0}D / {user.losses ?? 0}M
-                  </span>
-                )}
-              </div>
+        {signedIn ? (
+          <>
+            <div className="account-profile">
+              <strong>{user.displayName}</strong>
+              <span>{user.authProvider === "telegram" ? "Telegram" : `@${user.username}`}{typeof user.elo === "number" ? ` · ${user.elo} Elo` : ""}</span>
             </div>
-            {!isGuest && (
-              <button
-                type="button"
-                onClick={async () => {
-                  setBusy(true);
-                  await onLogout();
-                  setBusy(false);
-                  onClose();
-                }}
-                disabled={busy}
-                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md border border-[#2A3447] bg-[#151B25] hover:bg-[#1E2736] text-xs text-[#CBD5E1] cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{lang === "uz" ? "Chiqish" : "Sign out"}</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        <div className="space-y-3">
-          {isGuest && (
-            <p className="text-xs text-[#94A3B8] leading-relaxed">
-              {lang === "uz"
-                ? "Ro'yxatdan o'tsangiz darhol 300 Elo boshlang'ich reyting beriladi va barcha o'yinlaringiz hisobingizda saqlanadi."
-                : "Sign up to receive a 300 Elo starting rating and keep all your saved games synced across devices."}
-            </p>
-          )}
-
-          <div className="grid grid-cols-2 p-0.5 rounded-md border border-[#232B38] bg-[#0B0E13] text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setTab("register");
-                setError(null);
-              }}
-              className={`h-8 rounded font-medium cursor-pointer ${
-                tab === "register" ? "bg-[#1A2332] text-[#F8FAFC]" : "text-[#94A3B8]"
-              }`}
-            >
-              {lang === "uz" ? "Ro'yxatdan o'tish" : "Sign up"}
+            <button type="button" className="analysis-button" onClick={() => void signOut()} disabled={busy}>
+              <LogOut aria-hidden="true" /> {uz ? "Hisobdan chiqish" : "Sign out"}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTab("login");
-                setError(null);
-              }}
-              className={`h-8 rounded font-medium cursor-pointer ${
-                tab === "login" ? "bg-[#1A2332] text-[#F8FAFC]" : "text-[#94A3B8]"
-              }`}
-            >
-              {lang === "uz" ? "Kirish" : "Sign in"}
-            </button>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-2.5">
-            {tab === "register" && (
-              <input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={lang === "uz" ? "Ismingiz" : "Display name"}
-                className="w-full h-10 px-3 rounded-md border border-[#252E3E] bg-[#0B0E13] text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-              />
-            )}
-            <input
-              type="text"
-              required
-              minLength={3}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder={lang === "uz" ? "Login (kamida 3 belgi)" : "Username (min 3 chars)"}
-              className="w-full h-10 px-3 rounded-md border border-[#252E3E] bg-[#0B0E13] text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-            />
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={lang === "uz" ? "Parol (kamida 6 belgi)" : "Password (min 6 chars)"}
-              className="w-full h-10 px-3 rounded-md border border-[#252E3E] bg-[#0B0E13] text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:outline-none focus:border-[#10B981]"
-            />
-
-            {error && (
-              <div className="px-2.5 py-1.5 rounded border border-[#EF4444]/40 bg-[#EF4444]/10 text-xs text-[#FCA5A5]">
-                {error}
+          </>
+        ) : (
+          <>
+            <div className="analysis-tabs" role="group" aria-label={uz ? "Hisob amali" : "Account action"}>
+              <button type="button" aria-pressed={!register} disabled={busy} onClick={() => { setRegister(false); setError(""); setVisible(false); }}>{uz ? "Kirish" : "Sign in"}</button>
+              <button type="button" aria-pressed={register} disabled={busy} onClick={() => { setRegister(true); setError(""); setVisible(false); }}>{uz ? "Ro‘yxatdan o‘tish" : "Sign up"}</button>
+            </div>
+            <form key={String(register)} className="account-form" onSubmit={(event) => void submit(event)}>
+              {register && <label>{uz ? "Ko‘rinadigan ism (ixtiyoriy)" : "Display name (optional)"}
+                <input className="play-input" name="displayName" autoComplete="nickname" maxLength={48} />
+              </label>}
+              <label>{uz ? "Login" : "Username"}
+                <input className="play-input" name="username" autoComplete="username" autoCapitalize="none"
+                  spellCheck={false} required minLength={register ? 3 : undefined} maxLength={register ? 32 : 128} />
+              </label>
+              <label htmlFor="account-password">{uz ? "Parol" : "Password"}</label>
+              <div className="account-password">
+                <input id="account-password" className="play-input" name="password" type={visible ? "text" : "password"}
+                  autoComplete={register ? "new-password" : "current-password"} required minLength={register ? 6 : undefined}
+                  maxLength={128} aria-describedby={register ? "account-password-hint" : undefined} />
+                <button type="button" className="analysis-button" onClick={() => setVisible(!visible)}
+                  aria-label={visible ? (uz ? "Parolni yashirish" : "Hide password") : (uz ? "Parolni ko‘rsatish" : "Show password")}>
+                  {visible ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+                </button>
               </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full h-10 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-[#052E16] text-xs font-semibold cursor-pointer"
-            >
-              {busy
-                ? lang === "uz"
-                  ? "Bajarilmoqda..."
-                  : "Please wait..."
-                : tab === "register"
-                  ? lang === "uz"
-                    ? "Hisob ochish"
-                    : "Create account"
-                  : lang === "uz"
-                    ? "Kirish"
-                    : "Sign in"}
-            </button>
-          </form>
-        </div>
+              {register && <>
+                <small id="account-password-hint">{uz ? "Kamida 6 belgi." : "At least 6 characters."}</small>
+                <label>{uz ? "Parolni takrorlang" : "Confirm password"}
+                  <input className="play-input" name="confirmPassword" type={visible ? "text" : "password"}
+                    required autoComplete="new-password" maxLength={128} />
+                </label>
+              </>}
+              {error && <p className="play-error" role="alert">{error}</p>}
+              <button type="submit" className="play-action" disabled={busy || !ready}>
+                {busy || !ready ? (uz ? "Kuting…" : "Please wait…") : action}
+              </button>
+            </form>
+          </>
+        )}
+        {signedIn && error && <p className="play-error" role="alert">{error}</p>}
       </div>
-    </div>
+    </dialog>
   );
 }

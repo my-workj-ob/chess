@@ -114,7 +114,7 @@ export function AppSidebar({
   ];
 
   const renderNav = (isExpanded: boolean, closeAfterClick: boolean) => (
-    <div className="flex flex-col h-full justify-between py-2.5 px-2 select-none">
+    <div className="flex flex-col h-full justify-between py-4 px-3 select-none">
       <div className="space-y-4">
         <div className="space-y-1">
           {primaryItems.map((item) => {
@@ -132,7 +132,7 @@ export function AppSidebar({
                     onCloseMobile();
                   }
                 }}
-                className={`w-full h-10 rounded-lg flex items-center gap-3 px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                className={`w-full h-11 rounded-lg flex items-center gap-3 px-2.5 text-xs font-medium transition-colors cursor-pointer ${
                   isExpanded ? "justify-start" : "justify-center"
                 } ${
                   active
@@ -204,7 +204,7 @@ export function AppSidebar({
           <UserIcon className="w-[17px] h-[17px] text-[#10B981] shrink-0" />
           {isExpanded && (
             <div className="min-w-0 flex-1 text-left">
-              <div className="truncate font-medium text-[#F1F5F9]">{userName || "Mehmon"}</div>
+              <div className="truncate font-medium text-[#F1F5F9]">{userName || (lang === "uz" ? "Mehmon" : "Guest")}</div>
               {typeof userElo === "number" && (
                 <div className="font-mono text-[10px] text-[#34D399]">{userElo} Elo</div>
               )}
@@ -216,6 +216,7 @@ export function AppSidebar({
           <button
             type="button"
             onClick={onToggleCollapse}
+            aria-label={collapsed ? (lang === "uz" ? "Menyuni ochish" : "Expand sidebar") : (lang === "uz" ? "Menyuni yig‘ish" : "Collapse sidebar")}
             title={
               collapsed
                 ? lang === "uz"
@@ -246,8 +247,8 @@ export function AppSidebar({
   return (
     <>
       <aside
-        aria-label="Main navigation"
-        className={`hidden md:flex shrink-0 flex-col border-r border-[#1D2431] bg-[#0F131A] transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+        aria-label={lang === "uz" ? "Asosiy menyu" : "Main navigation"}
+        className={`workspace-sidebar hidden md:flex shrink-0 flex-col border-r transition-[width] duration-200 ease-out motion-reduce:transition-none ${
           collapsed ? "w-[60px]" : "w-[208px]"
         }`}
       >
@@ -258,13 +259,13 @@ export function AppSidebar({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Navigation menu"
+          aria-label={lang === "uz" ? "Menyu" : "Navigation menu"}
           onClick={onCloseMobile}
           className="md:hidden fixed inset-0 z-50 bg-[#07090D]/75 flex"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[248px] max-w-[80vw] h-full bg-[#0F131A] border-r border-[#232B38] flex flex-col shadow-2xl"
+            className="workspace-sidebar w-[248px] max-w-[80vw] h-full border-r border-[#232B38] flex flex-col shadow-2xl"
           >
             <div className="h-12 px-3.5 border-b border-[#1D2431] flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -281,7 +282,7 @@ export function AppSidebar({
                 type="button"
                 onClick={onCloseMobile}
                 className="w-8 h-8 rounded-md flex items-center justify-center text-[#94A3B8] hover:bg-[#171D28] cursor-pointer"
-                aria-label="Close navigation"
+                aria-label={lang === "uz" ? "Menyuni yopish" : "Close navigation"}
               >
                 <X className="w-4 h-4" />
               </button>

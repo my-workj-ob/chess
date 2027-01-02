@@ -246,6 +246,17 @@ CREATE TABLE IF NOT EXISTS user_feedback (
 CREATE INDEX IF NOT EXISTS idx_user_feedback_created ON user_feedback(created_at DESC);
 `,
 	},
+	{
+		version: 5,
+		sql: `
+CREATE TABLE IF NOT EXISTS user_preferences (
+	user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	name TEXT NOT NULL,
+	value TEXT NOT NULL,
+	PRIMARY KEY (user_id, name)
+);
+`,
+	},
 }
 
 func adaptMigrationSQL(raw string, isPostgres bool) string {
