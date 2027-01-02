@@ -105,3 +105,53 @@ func TestHTTPHealthAnalyzeAndSecurityHeaders(t *testing.T) {
 		t.Fatalf("expected 400 for invalid FEN, got %d", badResp.StatusCode)
 	}
 }
+
+func TestNewServerWithoutFrontendProxy(t *testing.T) {
+	cfg := config.Load()
+	cfg.FrontendUpstreamURL = ""
+	cfg.EnableRemoteTablebase = false
+	collector := metrics.NewCollector()
+	cache := analysis.NewCache(128, time.Minute)
+	svc := analysis.NewService(cfg, &mockEngine{}, cache, nil, collector)
+	srv := api.NewServer(cfg, svc, collector)
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET / failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for GET /, got %d", resp.StatusCode)
+	}
+
+	postResp, err := http.Post(ts.URL+"/", "application/json", nil)
+	if err != nil {
+		t.Fatalf("POST / failed: %v", err)
+	}
+	postResp.Body.Close()
+	if postResp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 for POST /, got %d", postResp.StatusCode)
+	}
+
+	apiMissing, err := http.Get(ts.URL + "/api/does-not-exist")
+	if err != nil {
+		t.Fatalf("GET /api/does-not-exist failed: %v", err)
+	}
+	apiMissing.Body.Close()
+	if apiMissing.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for GET /api/does-not-exist, got %d", apiMissing.StatusCode)
+	}
+
+	missing, err := http.Get(ts.URL + "/does-not-exist")
+	if err != nil {
+		t.Fatalf("GET /does-not-exist failed: %v", err)
+	}
+	missing.Body.Close()
+	if missing.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for GET /does-not-exist, got %d", missing.StatusCode)
+	}
+}

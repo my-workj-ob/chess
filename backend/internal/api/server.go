@@ -221,9 +221,14 @@ func (s *Server) registerRoutes() {
 	if s.frontendProxy != nil {
 		s.mux.Handle("/", s.frontendProxy)
 	} else {
-		s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/" {
 				writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
+				return
+			}
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{
