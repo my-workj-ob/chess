@@ -40,14 +40,15 @@ type Seat struct {
 }
 
 type LobbyEntry struct {
-	Code        string `json:"code"`
-	CreatorName string `json:"creatorName"`
-	CreatorElo  *int   `json:"creatorElo,omitempty"`
-	CreatorSide string `json:"creatorSide"`
-	InitialMs   int64  `json:"initialMs"`
-	IncrementMs int64  `json:"incrementMs"`
-	TimeLabel   string `json:"timeLabel"`
-	CreatedAtMs int64  `json:"createdAtMs"`
+	Code          string `json:"code"`
+	CreatorName   string `json:"creatorName"`
+	CreatorUserID string `json:"creatorUserId,omitempty"`
+	CreatorElo    *int   `json:"creatorElo,omitempty"`
+	CreatorSide   string `json:"creatorSide"`
+	InitialMs     int64  `json:"initialMs"`
+	IncrementMs   int64  `json:"incrementMs"`
+	TimeLabel     string `json:"timeLabel"`
+	CreatedAtMs   int64  `json:"createdAtMs"`
 }
 
 type LobbyEvent struct {
@@ -248,14 +249,15 @@ func (r *Room) lobbyEntryLocked() *LobbyEntry {
 		eloCopy = &v
 	}
 	return &LobbyEntry{
-		Code:        r.code,
-		CreatorName: seat.Name,
-		CreatorElo:  eloCopy,
-		CreatorSide: side,
-		InitialMs:   r.initialMs,
-		IncrementMs: r.incrementMs,
-		TimeLabel:   formatTimeLabel(r.initialMs, r.incrementMs),
-		CreatedAtMs: r.createdAt.UnixMilli(),
+		Code:          r.code,
+		CreatorName:   seat.Name,
+		CreatorUserID: seat.UserID,
+		CreatorElo:    eloCopy,
+		CreatorSide:   side,
+		InitialMs:     r.initialMs,
+		IncrementMs:   r.incrementMs,
+		TimeLabel:     formatTimeLabel(r.initialMs, r.incrementMs),
+		CreatedAtMs:   r.createdAt.UnixMilli(),
 	}
 }
 
@@ -594,6 +596,37 @@ func (m *Manager) JoinRoomWithIdentity(code, token, playerName, userID string, p
 			return &JoinRoomResponse{
 				Code:        r.code,
 				PlayerToken: token,
+				Role:        "black",
+				State:       snap,
+			}, nil
+		}
+	}
+
+	if cleanUserID := strings.TrimSpace(userID); cleanUserID != "" {
+		if r.white != nil && r.white.UserID == cleanUserID {
+			if name := strings.TrimSpace(playerName); name != "" {
+				r.white.Name = sanitizePlayerName(name, "white")
+			}
+			snap := r.snapshotLocked("white", now)
+			whiteToken := r.white.Token
+			r.mu.Unlock()
+			return &JoinRoomResponse{
+				Code:        r.code,
+				PlayerToken: whiteToken,
+				Role:        "white",
+				State:       snap,
+			}, nil
+		}
+		if r.black != nil && r.black.UserID == cleanUserID {
+			if name := strings.TrimSpace(playerName); name != "" {
+				r.black.Name = sanitizePlayerName(name, "black")
+			}
+			snap := r.snapshotLocked("black", now)
+			blackToken := r.black.Token
+			r.mu.Unlock()
+			return &JoinRoomResponse{
+				Code:        r.code,
+				PlayerToken: blackToken,
 				Role:        "black",
 				State:       snap,
 			}, nil

@@ -266,6 +266,7 @@ export interface GameSeat {
 export interface LobbyRoomEntry {
   code: string;
   creatorName: string;
+  creatorUserId?: string;
   creatorElo?: number;
   creatorSide: "white" | "black";
   initialMs: number;

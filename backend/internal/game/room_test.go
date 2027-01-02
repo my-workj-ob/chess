@@ -129,3 +129,48 @@ func TestDrawOfferResignAndTimeout(t *testing.T) {
 		t.Fatalf("expected draw agreement, got %+v", s2)
 	}
 }
+
+func TestJoinRoomSameAccountCannotSelfPlay(t *testing.T) {
+	mgr := NewManager()
+	defer mgr.Close()
+
+	created, err := mgr.CreateRoom(CreateRoomRequest{
+		InitialMs:   180000,
+		IncrementMs: 2000,
+		Color:       "white",
+		PlayerName:  "Alice",
+		UserID:      "user-abc",
+	})
+	if err != nil {
+		t.Fatalf("create room failed: %v", err)
+	}
+
+	open := mgr.ListOpenRooms()
+	if len(open) != 1 || open[0].CreatorUserID != "user-abc" {
+		t.Fatalf("expected open room with creatorUserId=user-abc, got %+v", open)
+	}
+
+	// Second device with same account and no room token must reconnect to own seat, NOT join as opponent
+	sameAcc, err := mgr.JoinRoomWithIdentity(created.Code, "", "Alice Phone", "user-abc", nil)
+	if err != nil {
+		t.Fatalf("same-account join failed: %v", err)
+	}
+	if sameAcc.Role != "white" || sameAcc.PlayerToken != created.PlayerToken {
+		t.Fatalf("expected reconnect to white seat with original token, got role=%s", sameAcc.Role)
+	}
+	if sameAcc.State.Status != StatusWaiting || sameAcc.State.Black != nil {
+		t.Fatalf("expected room to stay waiting with no black player, got status=%s black=%+v", sameAcc.State.Status, sameAcc.State.Black)
+	}
+	if len(mgr.ListOpenRooms()) != 1 {
+		t.Fatal("expected room to remain open in lobby after same-account reconnect")
+	}
+
+	// Different account joins normally as opponent
+	opp, err := mgr.JoinRoomWithIdentity(created.Code, "", "Bob", "user-xyz", nil)
+	if err != nil {
+		t.Fatalf("opponent join failed: %v", err)
+	}
+	if opp.Role != "black" || opp.State.Status != StatusPlaying {
+		t.Fatalf("expected opponent black playing, got role=%s status=%s", opp.Role, opp.State.Status)
+	}
+}

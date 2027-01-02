@@ -40,6 +40,7 @@ import { getTelegramDisplayName, shareViaTelegram, triggerHaptic } from "./Teleg
 interface PlayArenaProps {
   lang: Language;
   preferences: Preferences;
+  currentUserId?: string;
   initialGameCode?: string;
   initialToken?: string;
   telegramBotUsername?: string;
@@ -100,6 +101,7 @@ function saveStoredToken(code: string, token: string): void {
 export function PlayArena({
   lang,
   preferences,
+  currentUserId,
   initialGameCode,
   initialToken,
   telegramBotUsername,
@@ -127,6 +129,16 @@ export function PlayArena({
   const [syncedAt, setSyncedAt] = useState<number>(Date.now());
   const [openRooms, setOpenRooms] = useState<Array<LobbyRoomEntry & { closing?: boolean }>>([]);
   const [lobbyOnline, setLobbyOnline] = useState<boolean>(false);
+  const [confirmOwnRoomCode, setConfirmOwnRoomCode] = useState<string | null>(null);
+
+  const isOwnOpenRoom = useCallback(
+    (rm: LobbyRoomEntry) =>
+      Boolean(
+        (currentUserId && rm.creatorUserId && rm.creatorUserId === currentUserId) ||
+        loadStoredToken(rm.code)
+      ),
+    [currentUserId]
+  );
 
   const wsRef = useRef<WebSocket | null>(null);
   const autoJoinedRef = useRef<string>("");
@@ -677,63 +689,116 @@ export function PlayArena({
                   </div>
                 ) : (
                   <div className="play-room-list">
-                    {openRooms.map((rm) => (
+                    {openRooms.map((rm) => {
+                      const ownRoom = isOwnOpenRoom(rm);
+                      const confirmingOwn = ownRoom && confirmOwnRoomCode === rm.code && !rm.closing;
+                      return (
                       <div
                         key={rm.code}
                         className={`overflow-hidden transition-all duration-300 ease-out ${
                           rm.closing
                             ? "max-h-0 opacity-0 -translate-y-1 pointer-events-none"
-                            : "max-h-24 opacity-100 translate-y-0"
+                            : confirmingOwn
+                              ? "max-h-48 opacity-100 translate-y-0"
+                              : "max-h-28 opacity-100 translate-y-0"
                         }`}
                       >
-                        <div className="play-room-row">
-                          <div className="min-w-0 flex items-center gap-2.5">
-                            <span
-                              className={`w-3 h-3 rounded-full border shrink-0 ${
-                                rm.creatorSide === "white"
-                                  ? "bg-[#F8FAFC] border-[#94A3B8]"
-                                  : "bg-[#11151C] border-[#64748B]"
-                              }`}
-                              title={rm.creatorSide === "white" ? t.sideWhite : t.sideBlack}
-                            />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 min-w-0">
-                                <span className="text-xs font-semibold text-[#F8FAFC] truncate">
-                                  {rm.creatorName}
-                                </span>
-                                {typeof rm.creatorElo === "number" && (
-                                  <span className="px-1.5 py-0.2 rounded bg-[#10B981]/15 border border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#34D399] shrink-0">
-                                    {rm.creatorElo}
+                        <div className="play-room-row" data-own={ownRoom ? "true" : undefined}>
+                          <div className="play-room-row-main">
+                            <div className="min-w-0 flex items-center gap-2.5">
+                              <span
+                                className={`w-3 h-3 rounded-full border shrink-0 ${
+                                  rm.creatorSide === "white"
+                                    ? "bg-[#F8FAFC] border-[#94A3B8]"
+                                    : "bg-[#11151C] border-[#64748B]"
+                                }`}
+                                title={rm.creatorSide === "white" ? t.sideWhite : t.sideBlack}
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                                  <span className="text-xs font-semibold text-[#F8FAFC] truncate">
+                                    {rm.creatorName}
                                   </span>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#94A3B8]">
-                                <span className="inline-flex items-center gap-1 font-mono text-[#CBD5E1]">
-                                  <Clock className="w-3 h-3 text-[#64748B]" />
-                                  {rm.timeLabel}
-                                </span>
-                                <span className="font-mono text-[10px] text-[#64748B]">#{rm.code}</span>
+                                  {typeof rm.creatorElo === "number" && (
+                                    <span className="px-1.5 py-0.2 rounded bg-[#10B981]/15 border border-[#10B981]/30 font-mono text-[10px] font-semibold text-[#34D399] shrink-0">
+                                      {rm.creatorElo}
+                                    </span>
+                                  )}
+                                  {ownRoom && (
+                                    <span className="play-own-badge">
+                                      {lang === "uz" ? "Siz ochgan xona" : "Your room"}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#94A3B8]">
+                                  <span className="inline-flex items-center gap-1 font-mono text-[#CBD5E1]">
+                                    <Clock className="w-3 h-3 text-[#64748B]" />
+                                    {rm.timeLabel}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-[#64748B]">#{rm.code}</span>
+                                </div>
                               </div>
                             </div>
+
+                            {rm.closing ? (
+                              <span className="px-2 py-1 rounded bg-[#1E2736] text-[10px] font-medium text-[#94A3B8] shrink-0">
+                                {lang === "uz" ? "Band qilindi" : "Taken"}
+                              </span>
+                            ) : ownRoom ? (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmOwnRoomCode(confirmingOwn ? null : rm.code)}
+                                className="play-action play-action-secondary play-own-trigger"
+                              >
+                                {lang === "uz" ? "Xonaga kirish" : "Enter room"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void enterRoom(rm.code)}
+                                className="play-action play-action-secondary"
+                              >
+                                {lang === "uz" ? "Qo'shilish" : "Join"}
+                              </button>
+                            )}
                           </div>
 
-                          {rm.closing ? (
-                            <span className="px-2 py-1 rounded bg-[#1E2736] text-[10px] font-medium text-[#94A3B8] shrink-0">
-                              {lang === "uz" ? "Band qilindi" : "Taken"}
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void enterRoom(rm.code)}
-                              className="play-action play-action-secondary"
-                            >
-                              {lang === "uz" ? "Qo'shilish" : "Join"}
-                            </button>
+                          {confirmingOwn && (
+                            <div className="play-own-confirm" role="region" aria-label={lang === "uz" ? "Xonaga kirishni tasdiqlash" : "Confirm entering your room"}>
+                              <p>
+                                {lang === "uz"
+                                  ? "Bu siz ochgan xona. Xonangizga kirasizmi?"
+                                  : "This is your room. Enter your room?"}
+                              </p>
+                              <div className="play-own-confirm-actions">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setConfirmOwnRoomCode(null);
+                                    void enterRoom(rm.code);
+                                  }}
+                                  className="play-action"
+                                >
+                                  {lang === "uz" ? "Ha, kirish" : "Yes, enter"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setConfirmOwnRoomCode(null)}
+                                  className="play-action play-action-secondary"
+                                >
+                                  {lang === "uz" ? "Bekor qilish" : "Cancel"}
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>

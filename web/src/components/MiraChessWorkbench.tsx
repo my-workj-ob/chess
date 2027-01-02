@@ -1189,6 +1189,7 @@ export function MiraChessWorkbench({
         <PlayArena
           lang={lang}
           preferences={preferences}
+          currentUserId={sync.user && sync.user.authProvider !== "guest" ? sync.user.id : undefined}
           initialGameCode={initialGameCode}
           initialToken={initialGameToken}
           telegramBotUsername={health?.telegramBot}
